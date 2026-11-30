@@ -1327,6 +1327,7 @@ class PokizaAI {
 				this.load_list();
 			}
 			this.start_running(r.message.xabar, $el);
+			this.check_finished(r.message.xabar, $el);
 		} catch (e) {
 			this.set_busy(false);
 			this.finish_assistant($el, {
@@ -1347,6 +1348,18 @@ class PokizaAI {
 		this.running = { xabar, $el, text: "", thinking: "" };
 		this.set_busy(true);
 		this.set_step($el, "O'ylayapti…");
+	}
+
+	// Job send_message javobidan oldin tugagan bo'lsa (masalan API key yo'q), "done" hodisasi
+	// running.xabar hali null paytida kelib tashlab yuborilgan — holatni serverdan bir marta tekshiramiz
+	async check_finished(xabar, $el) {
+		const res = await frappe.call({ method: PAI_API + "get_conversation", args: { suhbat: this.suhbat } });
+		const m = ((res.message && res.message.messages) || []).find((x) => x.name === xabar);
+		if (!m || m.status === "Ishlayapti" || !this.running || this.running.xabar !== xabar) return;
+		this.set_busy(false);
+		$el.find(".pai-content").removeClass("streaming");
+		this.finish_assistant($el, m);
+		this.load_list();
 	}
 
 	set_busy(busy) {

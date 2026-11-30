@@ -263,7 +263,11 @@ def run(suhbat, xabar, publisher=None, kontekst=None):
 
 
 def _friendly_error(e):
-    import anthropic
+    try:
+        import anthropic
+    except ImportError:
+        # except ichida yana ImportError bo'lsa job yiqilib, xabar "Ishlayapti"da qotib qolardi
+        return "Serverda anthropic kutubxonasi o'rnatilmagan (bench pip install anthropic)"
 
     if isinstance(e, anthropic.RateLimitError):
         return "Claude API limiti: biroz kutib qayta urinib ko'ring"

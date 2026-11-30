@@ -51,7 +51,11 @@ def usage_cost(model, usage):
 
 
 def month_spent_usd():
+    # values'siz sql'da '%%' MariaDB'ga o'zgarmay boradi (DATE_FORMAT literal qaytaradi) — chegara Python'da
+    from frappe.utils import get_first_day, nowdate
+
     return frappe.db.sql(
         """SELECT COALESCE(SUM(cost_usd), 0) FROM `tabAI Xabar`
-        WHERE role = 'assistant' AND creation >= DATE_FORMAT(CURDATE(), '%%Y-%%m-01')"""
+        WHERE role = 'assistant' AND creation >= %(start)s""",
+        {"start": get_first_day(nowdate())},
     )[0][0]

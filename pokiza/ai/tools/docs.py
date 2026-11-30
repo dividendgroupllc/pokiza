@@ -48,11 +48,35 @@ def _clean(doctype, row):
     return {k: v for k, v in row.items() if k not in secret and v not in (None, "")}
 
 
-def _no_foreign_tables(*parts):
-    """fields/filters/order_by orqali yopiq jadvalga (`tabUser`.api_key kabi) murojaatni bloklaydi."""
+LINK_REF = re.compile(r"(?<![\w`.])([A-Za-z_]\w*)\s*\.\s*`?[A-Za-z_]")
+
+
+def _filter_fields(filters):
+    """filters ichidagi maydon nomlari (qiymatlar emas)."""
+    if isinstance(filters, dict):
+        return list(filters)
+    out = []
+    for f in filters or []:
+        if isinstance(f, (list, tuple)) and len(f) >= 3:
+            out.append(f[1] if len(f) >= 4 else f[0])
+    return out
+
+
+def _no_foreign_tables(fields, filters, order_by):
+    """fields/filters/order_by orqali yopiq jadvalga (`tabUser`.api_key kabi) murojaatni bloklaydi.
+
+    Link orqali boshqa jadvalga o'tish (`user.api_key`, `tabUser.api_key`) ham taqiqlangan:
+    frappe.get_list uni o'zi JOIN qiladi va DENY ro'yxatini chetlab o'tadi.
+    """
+    for ref in [*(fields or []), *_filter_fields(filters), order_by or ""]:
+        if isinstance(ref, str) and LINK_REF.search(re.sub(r"`[^`]*`", "``", ref)):
+            raise ToolError(
+                f"'{ref}': link orqali boshqa jadval maydoni olinmaydi — kerak bo'lsa o'sha doctype'ni alohida o'qi"
+            )
+    parts = (fields, filters, order_by)
     text = json.dumps(parts, ensure_ascii=False)
     for name in re.findall(r"tab([A-Za-z][\w ]*?)`", text) + re.findall(r"\[\s*\"([^\"]+)\"\s*,\s*\"[^\"]+\"\s*,", text):
-        if name.strip() in DENY_DOCTYPES:
+        if name.strip().lower() in {d.lower() for d in DENY_DOCTYPES}:
             raise ToolError(f"'{name}' ma'lumotiga ruxsat yo'q")
     if "__" in text.replace("__note", ""):
         raise ToolError("Tizim jadvallariga ruxsat yo'q")

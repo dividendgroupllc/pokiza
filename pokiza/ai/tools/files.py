@@ -322,13 +322,22 @@ def create_file(format, title, tables, summary_markdown=None):
     max_rows = XLSX_MAX_ROWS if format == "xlsx" else PDF_MAX_ROWS
 
     loaded = []
-    for t in tables:
-        if not isinstance(t, dict):
-            raise ToolError("tables elementi obyekt bo'lishi kerak")
-        try:
-            loaded.append(_load_table(t, max_rows))
-        except ToolError as e:
-            raise ToolError(f"'{t.get('title')}' jadvali: {e}")
+    # Jadvallar (report/sql) boshqa tool'lar kabi READ ONLY tranzaksiyada o'qiladi; faqat File yozuvi saqlanadi
+    frappe.db.rollback()
+    frappe.flags.read_only = True
+    frappe.db.begin(read_only=True)
+    try:
+        for t in tables:
+            if not isinstance(t, dict):
+                raise ToolError("tables elementi obyekt bo'lishi kerak")
+            try:
+                loaded.append(_load_table(t, max_rows))
+            except ToolError as e:
+                raise ToolError(f"'{t.get('title')}' jadvali: {e}")
+    finally:
+        frappe.db.rollback()
+        frappe.flags.read_only = False
+        frappe.db.begin()
 
     if format == "xlsx":
         content = build_xlsx(title, summary_markdown, loaded)

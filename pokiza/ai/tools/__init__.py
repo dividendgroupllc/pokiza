@@ -49,8 +49,11 @@ def tool(name, description, properties, required=(), strict=True):
 
 
 def check_doctype(doctype):
-    if not doctype or doctype in DENY_DOCTYPES or not frappe.db.exists("DocType", doctype):
-        raise ToolError(f"DocType '{doctype}' mavjud emas yoki ruxsat etilmagan")
+    # MariaDB nom taqqoslashi katta-kichik harf va oxiridagi bo'sh joyga befarq ('USER' = 'User') —
+    # shuning uchun kanonik nomni olib, aniq moslik va DENY ro'yxatini shu nom bo'yicha tekshiramiz
+    canonical = frappe.db.get_value("DocType", doctype, "name") if isinstance(doctype, str) and doctype else None
+    if not canonical or canonical in DENY_DOCTYPES or canonical != doctype:
+        raise ToolError(f"DocType '{doctype}' mavjud emas yoki ruxsat etilmagan (nomni aniq yoz)")
 
 
 def parse_json_arg(value, default, name):

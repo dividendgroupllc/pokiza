@@ -28,7 +28,12 @@ def _sql_value(sql):
     if not rows or not cols:
         return None
     v = rows[0][cols[0]]
-    return float(v) if v is not None else None
+    if v is None:
+        return None
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        raise ToolError(f"KPI sql bitta raqam qaytarishi kerak, natija: {str(v)[:60]}")
 
 
 def _kpi(k):
@@ -94,7 +99,8 @@ def _chart(c):
         truncated = False
     else:
         truncated = len(rows) > MAX_POINTS
-        rows = rows[:MAX_POINTS]
+        # line — vaqt qatori (ORDER BY sana o'sish): eng so'nggi nuqtalar qoladi; bar — top N (boshidagilar)
+        rows = rows[-MAX_POINTS:] if ctype == "line" else rows[:MAX_POINTS]
         x_labels = [_label(r[xi]) for r in rows]
         datasets = [{"name": y, "values": [round(num(r[i]), 2) for r in rows]} for y, i in zip(ys, yi)]
 
@@ -128,7 +134,8 @@ def _summary(chart):
             s["qiymatlar"] = dict(zip(chart["labels"], vals))
         out[ds["name"]] = s
     if chart["truncated"]:
-        out["note"] = f"Faqat birinchi {len(chart['labels'])} nuqta ko'rsatildi"
+        which = "oxirgi" if chart["type"] == "line" else "birinchi"
+        out["note"] = f"Faqat {which} {len(chart['labels'])} nuqta ko'rsatildi"
     return out
 
 

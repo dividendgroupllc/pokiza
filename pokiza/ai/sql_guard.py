@@ -28,9 +28,40 @@ FORBIDDEN = re.compile(
 
 
 def _strip(sql):
-    sql = re.sub(r"/\*.*?\*/", " ", sql, flags=re.S)
-    sql = re.sub(r"(--|#)[^\n]*", " ", sql)
-    return sql.strip().rstrip(";").strip()
+    """Kommentlarni olib tashlaydi; '...', "..." va `...` ichidagi '#', '--' ga tegmaydi.
+
+    MariaDB qoidasi: '--' faqat keyin bo'sh joy/boshqaruv belgisi bo'lsa komment ('a--b' — ikki minus).
+    Bajariladigan SQL ham shu matn, shuning uchun tekshiruv va bajarish bir xil narsani ko'radi.
+    """
+    out, i, n = [], 0, len(sql)
+    while i < n:
+        c = sql[i]
+        if c in "'\"`":
+            j = i + 1
+            while j < n:
+                if sql[j] == "\\" and c != "`":
+                    j += 2
+                    continue
+                if sql[j] == c:
+                    if j + 1 < n and sql[j + 1] == c:  # '' yoki `` — qochirilgan belgi
+                        j += 2
+                        continue
+                    break
+                j += 1
+            out.append(sql[i : j + 1])
+            i = j + 1
+        elif sql.startswith("/*", i):
+            j = sql.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            out.append(" ")
+        elif c == "#" or (sql.startswith("--", i) and (i + 2 >= n or sql[i + 2] in " \t\r\n\f\v")):
+            j = sql.find("\n", i)
+            i = n if j < 0 else j
+            out.append(" ")
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out).strip().rstrip(";").strip()
 
 
 def _without_literals(sql):
