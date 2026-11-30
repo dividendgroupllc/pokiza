@@ -218,10 +218,8 @@ doc_events = {
 		"on_submit": [
 			"pokiza.api.navbat.si_on_submit",
 			"pokiza.events.sales_invoice.on_submit",
-			"pokiza.events.qadoqlash.qoralama_yarat",  # sotilgan mahsulotga qadoqlash qoralamasi (BOM)
 		],
 		"before_cancel": "pokiza.events.sales_invoice.before_cancel",
-		"on_cancel": "pokiza.events.qadoqlash.qoralamalarni_ochir",
 	},
 	# Zapas (omborga) ishlab chiqarish — MIJOZSIZ standart hujjat
 	# (Material Request, turi Manufacture); faqat shu turga ishlaydi
