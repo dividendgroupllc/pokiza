@@ -90,6 +90,19 @@ frappe.query_reports["Kontragent Otchet"] = {
             document.head.appendChild(el);
         }
         el.textContent = css;
+
+        // Frappe barcha hisobotlar uchun BITTA sahifa elementidan foydalanadi: boshqa hisobotga o'tilganda yashil
+        // uslub o'sha hisobotning ustunlariga "o'tib" qolmasin — tozalanadi (qaytilganda qayta qo'yiladi)
+        if (!window.__kontragent_otchet_tozalash) {
+            window.__kontragent_otchet_tozalash = true;
+            frappe.router.on("change", function() {
+                var route = frappe.get_route() || [];
+                if (route[0] === "query-report" && route[1] === "Kontragent Otchet") return;
+                var st = document.getElementById("kontragent-otchet-yashil");
+                if (st) st.textContent = "";
+                $(".kontragent-otchet-report").removeClass("kontragent-otchet-report");
+            });
+        }
     },
 
     "formatter": function(value, row, column, data, default_formatter) {
