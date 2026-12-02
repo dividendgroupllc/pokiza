@@ -6,10 +6,16 @@ Pokiza farqi:
 - Narx va summa har doim SO'MDA (base_rate / base_amount): xaridlarning bir qismi dollarda kiritiladi, ularni
   asl valyutada qo'shib bo'lmaydi. Dollar xarid uchun «Валюта» va asl valyutadagi summa alohida ustunda.
 - O'lchov birliklari har xil (кг, шт, мт) — УОМ ustuni; ЖАМИ'da miqdor faqat bitta birlik bo'lsa yig'iladi.
+- Barcha filtrlar ko'p tanlovli; «Ҳолат» — Тасдиқланган / Қоралама (standart: Тасдиқланган).
 """
+import json
+
 import frappe
 from frappe import _
 from frappe.utils import flt, getdate
+
+HOLAT = {"Тасдиқланган": 1, "Қоралама": 0}
+HOLAT_NOMI = {v: k for k, v in HOLAT.items()}
 
 
 def execute(filters=None):
@@ -25,9 +31,40 @@ def validate_filters(filters):
         frappe.throw(_("Бошланиш санаси тугаш санасидан катта бўлиши мумкин эмас"))
 
 
+def royxat(v):
+    """MultiSelectList qiymati: list, JSON matn yoki bitta qiymat -> list."""
+    if not v:
+        return []
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = [v]
+    return [x for x in (v if isinstance(v, (list, tuple)) else [v]) if x]
+
+
+def umumiy_shartlar(filters, alias, params):
+    """Sana, holat (standart: Тасдиқланган), kompaniya — Prixod va Prodaja uchun bir xil."""
+    holatlar = [HOLAT[h] for h in royxat(filters.get("holat")) if h in HOLAT] or [1]
+    params.update({"from_date": filters["from_date"], "to_date": filters["to_date"], "holatlar": tuple(holatlar)})
+    sh = [f"{alias}.docstatus IN %(holatlar)s", f"{alias}.posting_date BETWEEN %(from_date)s AND %(to_date)s"]
+    if royxat(filters.get("company")):
+        sh.append(f"{alias}.company IN %(company)s")
+        params["company"] = tuple(royxat(filters["company"]))
+    return sh
+
+
+def guruh_sharti(maydon, guruhlar, params):
+    """Tanlangan guruh(lar) va ularning barcha ichki guruhlari (Сотув махсулотлари -> Сосиски, ...)."""
+    params["item_group"] = tuple(guruhlar)
+    return f"""{maydon} IN (SELECT c.name FROM `tabItem Group` c JOIN `tabItem Group` p
+        ON c.lft >= p.lft AND c.rgt <= p.rgt WHERE p.name IN %(item_group)s)"""
+
+
 def get_columns():
     return [
         {"fieldname": "posting_date", "label": _("Сана"), "fieldtype": "Date", "width": 100},
+        {"fieldname": "holat", "label": _("Ҳолат"), "fieldtype": "Data", "width": 105},
         {"fieldname": "supplier", "label": _("Етказиб берувчи"), "fieldtype": "Data", "width": 180},
         {"fieldname": "item_name", "label": _("Товар номи"), "fieldtype": "Data", "width": 240},
         {"fieldname": "qty", "label": _("Миқдор"), "fieldtype": "Float", "width": 100, "precision": 3},
@@ -43,22 +80,17 @@ def get_columns():
 
 
 def get_data(filters):
-    conditions = ["pi.docstatus = 1", "pi.posting_date BETWEEN %(from_date)s AND %(to_date)s"]
-    params = {"from_date": filters["from_date"], "to_date": filters["to_date"],
-              "som": frappe.get_cached_value("Company", filters.get("company") or frappe.defaults.get_user_default("Company"),
-                                             "default_currency") or "UZS"}
-    if filters.get("company"):
-        conditions.append("pi.company = %(company)s")
-        params["company"] = filters["company"]
-    if filters.get("supplier"):
-        conditions.append("pi.supplier = %(supplier)s")
-        params["supplier"] = filters["supplier"]
-    if filters.get("item_group"):
-        conditions.append(_guruh_sharti("pii.item_group"))
-        params["item_group"] = filters["item_group"]
+    params = {"som": frappe.get_cached_value("Company", (royxat(filters.get("company")) or [frappe.defaults.get_user_default("Company")])[0],
+                                            "default_currency") or "UZS"}
+    conditions = umumiy_shartlar(filters, "pi", params)
+    if royxat(filters.get("supplier")):
+        conditions.append("pi.supplier IN %(supplier)s")
+        params["supplier"] = tuple(royxat(filters["supplier"]))
+    if royxat(filters.get("item_group")):
+        conditions.append(guruh_sharti("pii.item_group", royxat(filters["item_group"]), params))
 
     rows = frappe.db.sql(f"""
-        SELECT pi.name AS purchase_invoice, pi.posting_date, pi.company,
+        SELECT pi.name AS purchase_invoice, pi.posting_date, pi.docstatus, pi.company,
             IFNULL(pi.supplier_name, pi.supplier) AS supplier,
             pii.item_name, pii.qty, pii.uom, pii.base_rate AS rate, pii.base_amount AS amount, pii.item_group,
             pi.currency, IF(pi.currency = %(som)s, NULL, pii.amount) AS amount_valyuta
@@ -68,6 +100,8 @@ def get_data(filters):
         ORDER BY pi.posting_date, pi.name, pii.idx
     """, params, as_dict=True)
 
+    for r in rows:
+        r["holat"] = HOLAT_NOMI.get(r.pop("docstatus"))
     if rows:
         uomlar = {r.uom for r in rows}
         rows.append({
@@ -78,9 +112,3 @@ def get_data(filters):
             "is_total": 1,
         })
     return rows
-
-
-def _guruh_sharti(maydon):
-    """Tanlangan guruh va uning barcha ichki guruhlari (Сотув махсулотлари -> Сосиски, ...)."""
-    return f"""{maydon} IN (SELECT c.name FROM `tabItem Group` c JOIN `tabItem Group` p
-        ON c.lft >= p.lft AND c.rgt <= p.rgt WHERE p.name = %(item_group)s)"""

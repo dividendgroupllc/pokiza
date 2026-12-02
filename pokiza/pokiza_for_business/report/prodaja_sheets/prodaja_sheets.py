@@ -6,16 +6,24 @@ hisobot mantiqi.
 Pokiza farqi:
 - Tannarx `incoming_rate` dan EMAS, ombor yozuvidan (Stock Ledger Entry, shu faktura qatori): Pokiza'da
   incoming_rate 2026-06..08 da bo'sh, sentabrda noaniq; ombor yozuvi qayta hisoblashdan keyin har oy aniq.
-  Ombor yozuvi yo'q qator (update_stock=0) — incoming_rate.
+  Ombor yozuvi yo'q tasdiqlangan qator (update_stock=0) — 0, buxgalteriyadagidek.
 - УОМ ustuni (кг / шт); ЖАМИ'da miqdor faqat bitta birlik bo'lsa yig'iladi.
 - Тип filtri ichki guruhlarni ham qamraydi. Филиал yo'q (Pokiza bitta kompaniya).
+- Barcha filtrlar ko'p tanlovli; «Ҳолат» — Тасдиқланган / Қоралама (standart: Тасдиқланган). Qoralamada ombor
+  yozuvi yo'q — tannarx tovarning hozirgi ombor bahosi (Bin.valuation_rate) bo'yicha taxminiy.
 - Marja bonusdan OLDIN (bonus alohida Journal Entry bilan yoziladi).
 """
 import frappe
 from frappe import _
 from frappe.utils import flt, getdate
 
-from pokiza.pokiza_for_business.report.prixod_sheets.prixod_sheets import _guruh_sharti, validate_filters
+from pokiza.pokiza_for_business.report.prixod_sheets.prixod_sheets import (
+    HOLAT_NOMI,
+    guruh_sharti,
+    royxat,
+    umumiy_shartlar,
+    validate_filters,
+)
 
 
 def execute(filters=None):
@@ -27,6 +35,7 @@ def execute(filters=None):
 def get_columns():
     return [
         {"fieldname": "posting_date", "label": _("Сана"), "fieldtype": "Date", "width": 95},
+        {"fieldname": "holat", "label": _("Ҳолат"), "fieldtype": "Data", "width": 105},
         {"fieldname": "item_name", "label": _("Номланиши"), "fieldtype": "Data", "width": 220},
         {"fieldname": "qty", "label": _("Сони"), "fieldtype": "Float", "width": 80, "precision": 3},
         {"fieldname": "uom", "label": _("УОМ"), "fieldtype": "Data", "width": 60},
@@ -44,23 +53,20 @@ def get_columns():
 
 
 def get_data(filters):
-    conditions = ["si.docstatus = 1", "si.posting_date BETWEEN %(from_date)s AND %(to_date)s"]
-    params = {"from_date": filters["from_date"], "to_date": filters["to_date"]}
-    if filters.get("company"):
-        conditions.append("si.company = %(company)s")
-        params["company"] = filters["company"]
-    if filters.get("customer"):
-        conditions.append("si.customer = %(customer)s")
-        params["customer"] = filters["customer"]
-    if filters.get("item_group"):
-        conditions.append(_guruh_sharti("sii.item_group"))
-        params["item_group"] = filters["item_group"]
+    params = {}
+    conditions = umumiy_shartlar(filters, "si", params)
+    if royxat(filters.get("customer")):
+        conditions.append("si.customer IN %(customer)s")
+        params["customer"] = tuple(royxat(filters["customer"]))
+    if royxat(filters.get("item_group")):
+        conditions.append(guruh_sharti("sii.item_group", royxat(filters["item_group"]), params))
     where = " AND ".join(conditions)
 
     rows = frappe.db.sql(f"""
-        SELECT si.posting_date, sii.item_name, sii.qty, sii.uom, sii.stock_qty, sii.base_rate AS rate, sii.base_amount AS amount,
+        SELECT si.posting_date, si.docstatus, sii.item_name, sii.qty, sii.uom, sii.stock_qty, sii.base_rate AS rate, sii.base_amount AS amount,
             IFNULL(si.customer_name, si.customer) AS customer, sii.item_group,
-            sii.incoming_rate, sle.svd, si.remarks, sii.parent AS sales_invoice
+            sii.incoming_rate, sle.svd, si.remarks, sii.parent AS sales_invoice,
+            (SELECT b.valuation_rate FROM `tabBin` b WHERE b.item_code = sii.item_code AND b.warehouse = sii.warehouse) AS bin_rate
         FROM `tabSales Invoice Item` sii
         INNER JOIN `tabSales Invoice` si ON si.name = sii.parent
         LEFT JOIN (
@@ -80,7 +86,12 @@ def get_data(filters):
     for r in rows:
         amount = flt(r.amount)
         # ombor yozuvidagi chiqim qiymati (sotuvda manfiy, qaytarishda musbat) -> tannarx
-        cost_amount = -flt(r.svd) if r.svd is not None else flt(r.incoming_rate) * flt(r.stock_qty)
+        if r.svd is not None:
+            cost_amount = -flt(r.svd)
+        elif r.docstatus == 0:  # qoralama: ombor yozuvi hali yo'q — hozirgi ombor bahosi bo'yicha taxminiy
+            cost_amount = flt(r.incoming_rate or r.bin_rate) * flt(r.stock_qty)
+        else:  # tasdiqlangan, lekin ombor harakatisiz faktura — buxgalteriyada tannarx yozilmagan: 0
+            cost_amount = 0.0
         cost_rate = cost_amount / flt(r.qty) if flt(r.qty) else 0
         profit = amount - cost_amount
         tot_amount += amount
@@ -89,6 +100,7 @@ def get_data(filters):
         uomlar.add(r.uom)
         data.append({
             "posting_date": r.posting_date,
+            "holat": HOLAT_NOMI.get(r.docstatus),
             "item_name": r.item_name,
             "qty": flt(r.qty),
             "uom": r.uom,

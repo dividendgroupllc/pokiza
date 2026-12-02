@@ -1,5 +1,41 @@
+import json
+
 import frappe
 from frappe.utils import flt
+
+
+def _royxat(v):
+    """MultiSelectList qiymati (list / JSON matn / bitta qiymat) -> list."""
+    if not v:
+        return []
+    if isinstance(v, str):
+        try:
+            v = json.loads(v)
+        except ValueError:
+            v = [v]
+    return [x for x in (v if isinstance(v, (list, tuple)) else [v]) if x]
+
+
+@frappe.whitelist()
+def kontragent_qidir(txt=None, turlar=None):
+    """Kontragent filtri uchun: tur tanlanmasa ham — bazadagi (GL) barcha kontragentlar, yonida turi."""
+    _ruxsat_tekshir()
+    turlar = _royxat(turlar)
+    shart, qiymat = ["party IS NOT NULL", "party != ''", "party_type IS NOT NULL", "party_type != ''"], {"txt": f"%{txt or ''}%"}
+    if turlar:
+        shart.append("party_type IN %(turlar)s")
+        qiymat["turlar"] = tuple(turlar)
+    rows = frappe.db.sql(f"""SELECT DISTINCT party, party_type FROM `tabGL Entry`
+        WHERE {" AND ".join(shart)} AND party LIKE %(txt)s ORDER BY party LIMIT 50""", qiymat, as_dict=True)
+    return [{"value": r.party, "description": r.party_type} for r in rows]
+
+def _ruxsat_tekshir():
+    """Whitelist usullar (qidiruv, Excel) hisobotning o'z ruxsatiga bo'ysunsin: GL Entry ruxsati bor, lekin
+    hisobotni ocha olmaydigan rol (omborchi, sotuv) kontragentlar ro'yxatini API orqali ololmasin."""
+    if not frappe.get_doc("Report", "Kontragent Otchet").is_permitted():
+        frappe.throw("Ҳисоботга рухсат йўқ", frappe.PermissionError)
+    frappe.has_permission("GL Entry", "report", throw=True)
+
 
 def execute(filters=None):
     if not filters:
@@ -16,8 +52,10 @@ def get_columns(filters):
 
     # Base columns
     columns = [
-        {"label": "Контрагент тури", "fieldname": "party_type", "fieldtype": "Data", "width": 130},
-        {"label": "Контрагент", "fieldname": "party", "fieldtype": "Dynamic Link", "options": "party_type", "width": 200},
+        # sticky — gorizontal aylantirganda chapda qotib turadi (DataTable 1.21)
+        {"label": "Контрагент тури", "fieldname": "party_type", "fieldtype": "Data", "width": 130, "sticky": 1},
+        {"label": "Гуруҳ", "fieldname": "guruh", "fieldtype": "Data", "width": 140, "sticky": 1},
+        {"label": "Контрагент", "fieldname": "party", "fieldtype": "Dynamic Link", "options": "party_type", "width": 200, "sticky": 1},
         {"label": "Валюта", "fieldname": "currency", "fieldtype": "Link", "options": "Currency", "width": 80},
         {"label": "Акт Сверка", "fieldname": "akt_sverka_link", "fieldtype": "Data", "width": 120},
     ]
@@ -75,8 +113,8 @@ def get_columns(filters):
 def get_data(filters):
     from_date = filters.get("from_date")
     to_date = filters.get("to_date")
-    party_type = filters.get("party_type")
-    party = filters.get("party")
+    party_type = _royxat(filters.get("party_type"))
+    party = _royxat(filters.get("party"))
     currency_filter = filters.get("currency")
 
     # Get list of parties (without currency filter in query)
@@ -113,6 +151,9 @@ def get_data(filters):
             for key in totals:
                 totals[key] += row.get(key, 0)
 
+    # Гуруҳ: mijoz — Customer Group, postavshik — Supplier Group, xodim — bo'lim (Department)
+    guruh_qosh(data)
+
     # Add total row at the top if there's data
     if data:
         total_row = {
@@ -128,19 +169,34 @@ def get_data(filters):
     return data
 
 
+GURUH_MAYDONI = {"Customer": "customer_group", "Supplier": "supplier_group", "Employee": "department"}
+
+
+def guruh_qosh(rows):
+    """Har bir qatorga kontragent guruhini qo'shadi (har tur uchun bitta so'rov)."""
+    for turi, maydon in GURUH_MAYDONI.items():
+        nomlar = list({r["party"] for r in rows if r.get("party_type") == turi})
+        if not nomlar:
+            continue
+        guruh = dict(frappe.get_all(turi, filters={"name": ["in", nomlar]}, fields=["name", maydon], as_list=True))
+        for r in rows:
+            if r.get("party_type") == turi:
+                r["guruh"] = guruh.get(r["party"])
+
+
 def get_parties(party_type=None, party=None):
     """Get list of parties based on filters"""
     conditions = ["party IS NOT NULL", "party != ''", "party_type IS NOT NULL", "party_type != ''"]
     values = []
 
+    # ikkalasi ham ko'p tanlovli (list); tur tanlanmasa ham kontragent bo'yicha filtrlash mumkin
     if party:
-        # Specific party
-        conditions.append("party = %s")
-        values.append(party)
+        conditions.append("party IN %s")
+        values.append(tuple(party))
 
     if party_type:
-        conditions.append("party_type = %s")
-        values.append(party_type)
+        conditions.append("party_type IN %s")
+        values.append(tuple(party_type))
 
     where_clause = "WHERE " + " AND ".join(conditions)
 
@@ -549,3 +605,68 @@ def calculate_period_balance(party_type, party, from_date, to_date, currency):
     total_debit = opening_debit + je_debit + pe_pay_debit + si_debit
 
     return {"credit": total_credit, "debit": total_debit}
+
+
+# ---------- ajratib ko'rsatiladigan ustunlar (ekran va Excel uchun bir xil) ----------
+YASHIL_USTUNLAR = ("opening_", "final_")  # davr boshidagi va yakuniy qoldiq guruhlari — och yashil
+
+
+@frappe.whitelist()
+def excel_yukla(filters):
+    """Ekrandagi jadval bilan bir xil ustunlar; davr boshi va yakuniy qoldiq ustunlari och yashil fonda.
+    base64 xlsx qaytaradi (JS faylni yuklab beradi)."""
+    import base64
+    from io import BytesIO
+
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+    from openpyxl.utils import get_column_letter
+
+    _ruxsat_tekshir()
+    if isinstance(filters, str):
+        filters = json.loads(filters)
+    filters = frappe._dict(filters or {})
+    columns = [c for c in get_columns(filters) if c["fieldname"] != "akt_sverka_link"]
+    data = get_data(filters)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Kontragent Otchet"
+    yashil_bosh = PatternFill("solid", fgColor="C8E6C9")   # sarlavha — biroz to'qroq
+    yashil = PatternFill("solid", fgColor="E8F5E9")        # qiymatlar — och yashil
+    kulrang = PatternFill("solid", fgColor="EEEEEE")
+    chiziq = Side(style="thin", color="D0D7DE")
+    hoshiya = Border(left=chiziq, right=chiziq, top=chiziq, bottom=chiziq)
+    yashil_chiziq = Side(style="thin", color="A5D6A7")  # yashil fonda ko'rinadigan chiziq (ekrandagidek)
+    yashil_hoshiya = Border(left=yashil_chiziq, right=yashil_chiziq, top=yashil_chiziq, bottom=yashil_chiziq)
+
+    ws.append([f"Контрагент Отчёт: {filters.get('from_date')} — {filters.get('to_date')}"])
+    ws["A1"].font = Font(bold=True, size=12)
+    ws.append([c["label"] for c in columns])
+    for i, c in enumerate(columns, 1):
+        cell = ws.cell(row=2, column=i)
+        cell.font = Font(bold=True)
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+        cell.fill = yashil_bosh if c["fieldname"].startswith(YASHIL_USTUNLAR) else kulrang
+        cell.border = hoshiya
+        ws.column_dimensions[get_column_letter(i)].width = max(12, (c.get("width") or 120) / 7)
+    ws.row_dimensions[2].height = 32
+
+    for r in data:
+        ws.append([r.get(c["fieldname"]) for c in columns])
+        n = ws.max_row
+        for i, c in enumerate(columns, 1):
+            cell = ws.cell(row=n, column=i)
+            cell.border = hoshiya
+            if c["fieldtype"] == "Currency":
+                cell.number_format = "#,##0.00"
+            if c["fieldname"].startswith(YASHIL_USTUNLAR):
+                cell.fill = yashil
+                cell.border = yashil_hoshiya
+            if r.get("is_total_row"):
+                cell.font = Font(bold=True)
+
+    ws.freeze_panes = "D3"  # ekrandagidek: kontragent turi, guruhi va nomi chapda, sarlavha tepada qotadi
+    buf = BytesIO()
+    wb.save(buf)
+    return base64.b64encode(buf.getvalue()).decode()

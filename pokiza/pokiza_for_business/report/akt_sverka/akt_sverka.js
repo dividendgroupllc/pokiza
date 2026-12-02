@@ -170,7 +170,7 @@ frappe.query_reports["Akt Sverka"] = {
             frappe.set_route('query-report', 'Kontragent Otchet', {
                 from_date: from_date,
                 to_date: to_date,
-                party_type: party_type || ''
+                party_type: party_type ? [party_type] : []   // Kontragent Otchet'da filtr ko'p tanlovli
             });
         });
 
