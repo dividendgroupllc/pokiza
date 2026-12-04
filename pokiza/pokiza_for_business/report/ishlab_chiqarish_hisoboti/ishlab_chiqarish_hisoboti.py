@@ -88,10 +88,11 @@ def kenglik_moslash(columns, data):
                 t = "00-00-0000"
             else:
                 t = str(v)[:60]
-                if c["fieldname"] == "nomi" and r.get("is_head") and r.get("pe"):
-                    t += " · " + r["pe"]  # Номи'da hujjat havolasi yonida Production Entry ham ko'rinadi
-            n = max(n, len(t) + (2 * int(r.get("indent") or 0) if c["fieldname"] in ("tip", "nomi") else 0))
+            n = max(n, len(t) + (2 * (int(r.get("indent") or 0) + (1 if r.get("is_item") else 0))
+                                 if c["fieldname"] in ("tip", "nomi") else 0))
         # uzun nomlar jadvalni cho'zib yubormasin; Номи — hujjat + PE havolasi to'liq sig'sin (qalin matn)
+        if c["fieldname"] == "ochish":
+            continue
         chegara = 360 if c["fieldname"] == "nomi" else (300 if c["fieldtype"] == "Data" else 420)
         if c["fieldname"] == "nomi":
             n = int(n * 1.12)  # qalin havola matni oddiydan kengroq
@@ -99,8 +100,9 @@ def kenglik_moslash(columns, data):
     return columns
 
 
-# jamlangan ko'rinishlarda ma'nosi yo'q (bitta qatorda ko'p hujjat) — ustun umuman ko'rsatilmaydi
-HUJJAT_USTUNLARI = {KOR_KUNLIK: {"vaqt", "kim", "hujjat", "pe"}, KOR_DAVR: {"sana", "vaqt", "kim", "hujjat", "pe"}}
+# jamlangan ko'rinishlarda ma'nosi yo'q (bitta qatorda ko'p hujjat) — ustun umuman ko'rsatilmaydi.
+# Накладной'da hujjat raqami Номи'ning o'zida (havola bilan) — alohida "Ҳужжат" ustuni takror bo'lardi
+HUJJAT_USTUNLARI = {KOR_NAKLADNOY: {"hujjat"}, KOR_KUNLIK: {"vaqt", "kim", "hujjat", "pe"}, KOR_DAVR: {"sana", "vaqt", "kim", "hujjat", "pe"}}
 
 
 def get_columns(korinish=KOR_NAKLADNOY):
@@ -112,10 +114,15 @@ def _ustunlar():
     return [
         {"fieldname": "tip", "label": _("Тип"), "fieldtype": "Data", "width": 170},
         {"fieldname": "nomi", "label": _("Номи"), "fieldtype": "Data", "width": 260},
+        # qaysi BOM (retsept) bo'yicha chiqqani — chiqqan mahsulot qatorida va hujjat sarlavhasida. Data (Link emas):
+        # BOM o'qish ruxsati yo'q rollar ham hisobotni ochsin; havola JS'da chiziladi
+        {"fieldname": "bom", "label": _("BOM"), "fieldtype": "Data", "width": 200},
         {"fieldname": "qty", "label": _("Миқдор"), "fieldtype": "Float", "width": 100, "precision": 3},
         {"fieldname": "uom", "label": _("УОМ"), "fieldtype": "Data", "width": 55},
         {"fieldname": "rate", "label": _("Нарх"), "fieldtype": "Currency", "width": 110},
         {"fieldname": "summa", "label": _("Сумма"), "fieldtype": "Currency", "width": 140},
+        # ＋ / − : quyidagi 4 ta tahlil ustuni odatda yig'iq turadi, sarlavhadagi tugma bilan ochiladi (JS)
+        {"fieldname": "ochish", "label": "＋", "fieldtype": "Data", "width": 40, "min_width": 40},
         {"fieldname": "balans", "label": _("Баланс"), "fieldtype": "Currency", "width": 110},
         {"fieldname": "jami_balans", "label": _("Жами баланс"), "fieldtype": "Currency", "width": 120},
         {"fieldname": "chiqish", "label": _("Чиқиш %"), "fieldtype": "Percent", "width": 85, "precision": 1},
@@ -135,10 +142,11 @@ def hujjatlar_ol(filters):
     rows = frappe.db.sql("""
         SELECT se.name AS se, se.posting_date, se.posting_time, se.owner, se.stock_entry_type,
             d.name AS det, d.item_code, d.item_name, i.item_group, d.transfer_qty AS qty, d.stock_uom AS uom,
-            d.s_warehouse, d.t_warehouse, d.amount, d.basic_amount, NULL AS svd
+            d.s_warehouse, d.t_warehouse, d.amount, d.basic_amount, NULL AS svd, se.bom_no, b.item AS bom_item
         FROM `tabStock Entry Detail` d
         INNER JOIN `tabStock Entry` se ON se.name = d.parent
         INNER JOIN `tabItem` i ON i.name = d.item_code
+        LEFT JOIN `tabBOM` b ON b.name = se.bom_no
         WHERE se.docstatus = 1 AND se.stock_entry_type IN ('Manufacture', 'Repack')
           AND se.posting_date BETWEEN %(d1)s AND %(d2)s
         ORDER BY se.posting_date, se.posting_time, se.name, d.idx
@@ -158,7 +166,12 @@ def hujjatlar_ol(filters):
         qiymat = flt(r.amount) if r.amount is not None else abs(flt(r.svd))
         q = {"item_code": r.item_code, "nomi": r.item_name or r.item_code, "tip": r.item_group,
              "qty": flt(r.qty), "uom": r.uom, "summa": qiymat}
-        (h["kirim"] if r.t_warehouse and not r.s_warehouse else h["chiqim"]).append(q)
+        kirimmi = bool(r.t_warehouse and not r.s_warehouse)
+        if kirimmi and r.bom_no and r.item_code == r.bom_item:
+            # BOM faqat o'zi chiqaradigan mahsulot qatorida (qo'shimcha chiqim/chiqindida emas). Ro'yxat ham saqlanadi:
+            # BOM nomining o'zida vergul bo'ladi ("BOM-Ак. Док Бур., Бояр 5-001") — matnni bo'lib bo'lmaydi
+            q["bom"], q["bomlar"] = r.bom_no, [r.bom_no]
+        (h["kirim"] if kirimmi else h["chiqim"]).append(q)
 
     for h in docs.values():
         if h["se_turi"] == "Repack":
@@ -204,7 +217,11 @@ def _jamla(qatorlar):
     """Bir xil tovarlarni qo'shadi (kunlik / davr ko'rinishi)."""
     out = OrderedDict()
     for q in qatorlar:
-        a = out.setdefault(q["item_code"], {**q, "qty": 0.0, "summa": 0.0, "kg": 0.0})
+        a = out.setdefault(q["item_code"], {**q, "qty": 0.0, "summa": 0.0, "kg": 0.0, "bomlar": []})
+        for b in q.get("bomlar") or []:  # bir mahsulot turli kunlarda turli BOM bilan chiqqan bo'lishi mumkin
+            if b not in a["bomlar"]:
+                a["bomlar"].append(b)
+        a["bom"] = "; ".join(a["bomlar"]) or None
         a["qty"] += q["qty"]
         a["summa"] += q["summa"]
         a["kg"] += q["kg"]
@@ -239,8 +256,11 @@ def _blok(row_id, sarlavha, chiqim, kirim, jami, farsh_hujjatlar=None):
         c_kg, k_kg, k_kg_sum = (_kg(chiqim) if olchanadi else 0.0), _kg(kirim), k_sum
         k_kg_ch = k_kg
     uom = _bir_uom(kirim)
+    bomlar = list(dict.fromkeys(b for q in kirim for b in (q.get("bomlar") or [])))
     head = {
         **sarlavha, "row_id": row_id, "indent": 0, "is_head": 1,
+        # yopiq hujjatda ham ko'rinsin (bitta BOM bo'lsa)
+        "bom": bomlar[0] if len(bomlar) == 1 else None, "bomlar": bomlar if len(bomlar) == 1 else None,
         "qty": sum(q["qty"] for q in kirim) if uom else None, "uom": uom,
         "summa": k_sum, "balans": balans, "jami_balans": jami[0],
         "chiqish": (k_kg_ch / c_kg * 100) if c_kg and k_kg_ch else None,
@@ -254,7 +274,10 @@ def _blok(row_id, sarlavha, chiqim, kirim, jami, farsh_hujjatlar=None):
                      "nomi": nom, "summa": summa, "qty": sum(q["qty"] for q in qatorlar) if _bir_uom(qatorlar) else None,
                      "uom": _bir_uom(qatorlar)})
         for i, q in enumerate(qatorlar):
-            rows.append({"row_id": f"{sid}|{i}", "parent_row_id": sid, "indent": 2, "tip": q["tip"], "nomi": q["nomi"],
+            # bo'lim (ВЫДАНО/ПОЛУЧЕНО) alohida yig'ilmaydi: hujjat ochilganda hammasi birdan ko'rinadi — tovar qatori
+            # bo'lim bilan bir darajada (indent 1), ichkariga surilishi faqat ko'rinishda (JS / Excel: is_item)
+            rows.append({"row_id": f"{sid}|{i}", "parent_row_id": row_id, "indent": 1, "is_item": 1,
+                         "tip": q["tip"], "nomi": q["nomi"], "bom": q.get("bom"), "bomlar": q.get("bomlar") or None,
                          "qty": q["qty"], "uom": q["uom"], "rate": (q["summa"] / q["qty"]) if q["qty"] else None,
                          "summa": q["summa"]})
     rows.append({"row_id": f"{row_id}|{BALANS}", "parent_row_id": row_id, "indent": 1, "is_section": BALANS,
@@ -340,6 +363,7 @@ def excel_yukla(filters):
     frappe.has_permission("Stock Entry", "report", throw=True)
     filters = frappe._dict(json.loads(filters) if isinstance(filters, str) else (filters or {}))
     columns, data, _m, _c, _s = execute(filters)
+    columns = [c for c in columns if c["fieldname"] != "ochish"]  # Excel'da hamma ustun ochiq
 
     wb = Workbook()
     ws = wb.active
@@ -363,7 +387,7 @@ def excel_yukla(filters):
         for c in columns:
             v = r.get(c["fieldname"])
             if c["fieldname"] == "nomi" and v is not None:
-                v = "    " * int(r.get("indent") or 0) + str(v)
+                v = "    " * (int(r.get("indent") or 0) + (1 if r.get("is_item") else 0)) + str(v)
             vals.append(v)
         ws.append(vals)
         n = ws.max_row

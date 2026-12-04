@@ -5,6 +5,16 @@
     const link = (doctype, filters) => (txt) => frappe.db.get_link_options(doctype, txt, filters);
     // fon bo'yalmaydi — faqat yozuv va sonlar qalin va rangli
     const RANG = { "ВЫДАНО": "#b42318", "ПОЛУЧЕНО": "#1e7b4f", "БАЛАНС": "#9a6a00" };
+    const TAHLIL = ["balans", "jami_balans", "chiqish", "kg_tannarx"];
+    const uslub = () => {
+        let el = document.getElementById("ich-hisobot-yigiq");
+        if (!el) {
+            el = document.createElement("style");
+            el.id = "ich-hisobot-yigiq";
+            document.head.appendChild(el);
+        }
+        return el;
+    };
 
     frappe.query_reports["Ishlab Chiqarish Hisoboti"] = {
         tree: true,
@@ -88,7 +98,53 @@
             });
         },
 
+        // Баланс / Жами баланс / Чиқиш % / 1 кг таннархи — doim kerak emas: odatda yig'iq, "＋" bosilsa ochiladi,
+        // "−" bosilsa yana yopiladi. Holat sahifa yangilansa ham saqlanadi (localStorage).
+        after_datatable_render(datatable) {
+            const KALIT = "pokiza_ich_tahlil_ochiq";
+            const cols = datatable.getColumns();
+            const tugma = cols.find((c) => c.id === "ochish");
+            const idx = cols.filter((c) => TAHLIL.includes(c.id)).map((c) => c.colIndex);
+            if (!tugma) return;
+            const $r = frappe.query_report.$report;
+            $r.addClass("ich-hisobot");
+
+            const qoy = () => {
+                const ochiq = localStorage.getItem(KALIT) === "1";
+                const el = uslub();
+                el.textContent = ochiq ? "" : idx.map((i) => `.ich-hisobot .dt-cell--col-${i} { display: none !important; }`).join("\n");
+                const $h = $r.find(`.dt-cell--header-${tugma.colIndex} .dt-cell__content`);
+                $h.html(`<span class="ich-tugma" title="${ochiq ? __("Баланс устунларини йиғиш") : __("Баланс, жами баланс, чиқиш %, 1 кг таннархини очиш")}"
+                    style="cursor:pointer; font-weight:700; font-size:16px; color:#1e7b4f; display:block; text-align:center;">${ochiq ? "−" : "＋"}</span>`);
+            };
+            $r.off("click.ichtahlil").on("click.ichtahlil", ".ich-tugma", (e) => {
+                e.stopPropagation();
+                localStorage.setItem(KALIT, localStorage.getItem(KALIT) === "1" ? "0" : "1");
+                qoy();
+            });
+            qoy();
+
+            // boshqa hisobotga o'tilganda yashirish uslubi o'sha hisobot ustunlariga tushmasin
+            if (!window.__ich_hisobot_tozalash) {
+                window.__ich_hisobot_tozalash = true;
+                frappe.router.on("change", () => {
+                    const route = frappe.get_route() || [];
+                    if (route[0] === "query-report" && route[1] === "Ishlab Chiqarish Hisoboti") return;
+                    const st = document.getElementById("ich-hisobot-yigiq");
+                    if (st) st.textContent = "";
+                    $(".ich-hisobot").removeClass("ich-hisobot");
+                });
+            }
+        },
+
         formatter(value, row, column, data, default_formatter) {
+            if (column.fieldname === "ochish") return "";
+            if (column.fieldname === "bom") {
+                if (!data || !data.bom) return "";
+                // kunlik / davrda bir nechta BOM bo'lishi mumkin — ro'yxatdan (nomning o'zida vergul bor, matn bo'linmaydi)
+                return (data.bomlar || [data.bom]).map((b) =>
+                    `<a href="/app/bom/${encodeURIComponent(b)}" style="color:#1e7b4f">${frappe.utils.escape_html(b)}</a>`).join("; ");
+            }
             const SON = ["qty", "rate", "summa", "balans", "jami_balans", "chiqish", "kg_tannarx"];
             if (data && SON.includes(column.fieldname) && (data[column.fieldname] === null || data[column.fieldname] === undefined)) {
                 value = "";  // bo'sh katakda "0,00" chiqmasin
@@ -102,8 +158,7 @@
             if (data.is_head) {
                 // Накладной ko'rinishida hujjat raqami Номи'ning o'zida bosiladi (o'ngdagi ustunga aylantirmasdan)
                 if (column.fieldname === "nomi" && data.hujjat) {
-                    const pe = data.pe ? ` · <a href="/app/production-entry/${encodeURIComponent(data.pe)}">${frappe.utils.escape_html(data.pe)}</a>` : "";
-                    return `<b><a href="/app/stock-entry/${encodeURIComponent(data.hujjat)}">№ ${frappe.utils.escape_html(data.hujjat)}</a></b>${pe}`;
+                    return `<b><a href="/app/stock-entry/${encodeURIComponent(data.hujjat)}">№ ${frappe.utils.escape_html(data.hujjat)}</a></b>`;  // PE — alohida ustunda
                 }
                 return `<b>${value}</b>`;
             }
@@ -112,6 +167,10 @@
                 // faqat nom va sonlar rangli; sana / hujjat odatiy ko'rinishda
                 if (column.fieldname !== "nomi" && !SON.includes(column.fieldname)) return value;
                 return `<span style="font-weight:700; color:${RANG[data.is_section]}">${value}</span>`;
+            }
+            if (data.is_item && (column.fieldname === "nomi" || column.fieldname === "tip")) {
+                // tovar qatori daraxtda bo'lim bilan bir darajada (alohida yig'ilmasin) — ichkarilik faqat ko'rinishda
+                return `<span style="padding-left:18px">${value}</span>`;
             }
             if (column.fieldname === "balans" || column.fieldname === "jami_balans") {
                 const v = data[column.fieldname];
