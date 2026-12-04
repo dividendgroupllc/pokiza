@@ -6,6 +6,27 @@
     // fon bo'yalmaydi — faqat yozuv va sonlar qalin va rangli
     const RANG = { "ВЫДАНО": "#b42318", "ПОЛУЧЕНО": "#1e7b4f", "БАЛАНС": "#9a6a00" };
     const TAHLIL = ["balans", "jami_balans", "chiqish", "kg_tannarx"];
+    // xulosa kartochkalari jadval OSTIDA (kerak bo'lsa pastdan ko'riladi; jadval tepadan boshlanadi).
+    // Ma'lumot bo'lmaganda jadval chizilmaydi — shuning uchun onload'da ham chaqiriladi
+    const kartochka_pastga = (qr) => {
+        if (qr && qr.$summary && qr.$report && qr.$summary.prev()[0] !== qr.$report[0]) qr.$summary.insertAfter(qr.$report);
+        tozalash_ulash();
+    };
+    // boshqa hisobotga o'tilganda: yashirish uslubi o'sha hisobot ustunlariga tushmasin, kartochkalar tepaga qaytsin
+    const tozalash_ulash = () => {
+        if (window.__ich_hisobot_tozalash) return;
+        window.__ich_hisobot_tozalash = true;
+        frappe.router.on("change", () => {
+            const route = frappe.get_route() || [];
+            if (route[0] === "query-report" && route[1] === "Ishlab Chiqarish Hisoboti") return;
+            const st = document.getElementById("ich-hisobot-yigiq");
+            if (st) st.textContent = "";
+            // kartochkalar joyi Frappe'da barcha hisobotlarga umumiy — boshqa hisobotda odatiy joyiga (tepaga) qaytadi
+            const q = frappe.query_report;
+            if (q && q.$summary && q.$chart) q.$summary.insertBefore(q.$chart);
+            $(".ich-hisobot").removeClass("ich-hisobot");
+        });
+    };
     const uslub = () => {
         let el = document.getElementById("ich-hisobot-yigiq");
         if (!el) {
@@ -71,6 +92,7 @@
         ],
 
         onload(report) {
+            kartochka_pastga(report);
             report.page.add_inner_button(__("Excel юклаш"), () => {
                 frappe.dom.freeze(__("Excel тайёрланмоқда..."));
                 frappe.call({
@@ -117,6 +139,8 @@
                 $h.html(`<span class="ich-tugma" title="${ochiq ? __("Баланс устунларини йиғиш") : __("Баланс, жами баланс, чиқиш %, 1 кг таннархини очиш")}"
                     style="cursor:pointer; font-weight:700; font-size:16px; color:#1e7b4f; display:block; text-align:center;">${ochiq ? "−" : "＋"}</span>`);
             };
+            kartochka_pastga(frappe.query_report);
+
             $r.off("click.ichtahlil").on("click.ichtahlil", ".ich-tugma", (e) => {
                 e.stopPropagation();
                 localStorage.setItem(KALIT, localStorage.getItem(KALIT) === "1" ? "0" : "1");
@@ -124,17 +148,6 @@
             });
             qoy();
 
-            // boshqa hisobotga o'tilganda yashirish uslubi o'sha hisobot ustunlariga tushmasin
-            if (!window.__ich_hisobot_tozalash) {
-                window.__ich_hisobot_tozalash = true;
-                frappe.router.on("change", () => {
-                    const route = frappe.get_route() || [];
-                    if (route[0] === "query-report" && route[1] === "Ishlab Chiqarish Hisoboti") return;
-                    const st = document.getElementById("ich-hisobot-yigiq");
-                    if (st) st.textContent = "";
-                    $(".ich-hisobot").removeClass("ich-hisobot");
-                });
-            }
         },
 
         formatter(value, row, column, data, default_formatter) {
