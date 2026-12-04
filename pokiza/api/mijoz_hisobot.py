@@ -57,12 +57,14 @@ def _foiz(a, b):
 
 
 def _maqsad(mijoz, d):
-    """Mijoz Kartochkasi → Oylik maqsadlar: d oyi uchun qator (bo'lmasa None)."""
-    karta = frappe.db.get_value("Mijoz Kartochkasi", {"mijoz": mijoz}, "name", order_by="modified desc")
-    if not karta:
-        return None
+    """Customer → Kartochka → Oylik maqsadlar: d oyi uchun qator (bo'lmasa None).
+
+    2026-12-04: kartochka Customer ichida — maqsad qatorining parent'i
+    to'g'ridan-to'g'ri mijozning o'zi."""
     r = frappe.db.get_value("Mijoz Oylik Maqsad",
-                            {"parent": karta, "parenttype": "Mijoz Kartochkasi", "yil": d.year, "oy": OYLAR[d.month]},
+                            {"parent": mijoz, "parenttype": "Customer",
+                             "parentfield": "custom_oylik_maqsadlar",
+                             "yil": d.year, "oy": OYLAR[d.month]},
                             ["maqsad_kg", "maqsad_summa", "izoh"], as_dict=True)
     return r if r and (flt(r.maqsad_kg) or flt(r.maqsad_summa)) else None
 

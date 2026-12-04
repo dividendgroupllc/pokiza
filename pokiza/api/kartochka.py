@@ -285,7 +285,7 @@ def tannarx_hisobla(sku, norma=None):
 @frappe.whitelist()
 def sku_malumot(sku, mijoz=None):
     """Forma uchun: SKU tanlanganda default norma, oxirgi narx, mijoz bonusi."""
-    if not frappe.has_permission("Mijoz Kartochkasi", "write"):
+    if not frappe.has_permission("Customer", "write"):
         frappe.throw(_("Huquq yo'q"))
 
     oxirgi_narx = None
@@ -318,6 +318,9 @@ def sku_malumot(sku, mijoz=None):
 def aktiv_map(mijoz):
     """Mijoz kartochkasidagi Aktiv qatorlar: {sku: {narx, bonus, norma}}.
 
+    2026-12-04: kartochka Customer ichiga ko'chdi — qatorlar endi
+    Customer'ning `custom_karta_qatorlar` jadvalida.
+
     Bo'sh dict = kartochka yo'q yoki Aktiv qatori yo'q — chaqiruvchi eski
     xatti-harakatga qaytadi (kartochkasiz mijozlar ishlashda davom etadi).
     """
@@ -335,10 +338,11 @@ def aktiv_map(mijoz):
     rows = frappe.db.sql(
         """
         SELECT q.sku, q.sku_nomi, q.norma, q.tannarx, q.sotuv_narxi,
-               q.bonus_foiz, k.bonus_foiz AS umumiy_bonus
+               q.bonus_foiz, c.custom_bonus_foiz AS umumiy_bonus
         FROM `tabMijoz Kartochka Qatori` q
-        JOIN `tabMijoz Kartochkasi` k ON k.name = q.parent
-        WHERE k.mijoz = %s AND q.status = 'Aktiv'
+        JOIN `tabCustomer` c ON c.name = q.parent
+        WHERE q.parent = %s AND q.parenttype = 'Customer'
+          AND q.parentfield = 'custom_karta_qatorlar' AND q.status = 'Aktiv'
         ORDER BY q.idx
         """,
         mijoz,
@@ -363,7 +367,7 @@ def aktiv_itemlar(mijoz):
     oynasini qayta-qayta ko'rsatish o'rniga bo'sh ro'yxat qaytariladi
     (narxlar qo'lda kiritiladi).
     """
-    if not frappe.has_permission("Mijoz Kartochkasi", "read"):
+    if not frappe.has_permission("Customer", "read"):
         return []
     # Saralamaymiz: kartochkadagi qator tartibi aynan saqlanadi
     return list(aktiv_map(mijoz).values())
@@ -421,20 +425,20 @@ def _mijoz_qatorlari(mijoz):
 def qoralama_toldir(mijoz=None):
     """Kartochkalarni sotuv tarixidan qoralama qilib to'ldiradi.
 
-    mijoz berilsa — faqat o'sha mijozga (mavjud kartochkaga yetishmagan
-    SKU qatorlarini qo'shadi), berilmasa — 90 kunda xarid qilgan barcha
-    mijozlarga kartochkasi yo'q bo'lsa yaratadi.
+    2026-12-04: kartochka Customer ichida — qatorlar to'g'ridan-to'g'ri
+    Customer hujjatiga qo'shiladi («yaratildi» = qatori bo'lmagan mijozga
+    birinchi marta to'ldirildi).
 
-    TEZLIK (2026-10-29): avval har mijoz uchun alohida sotuv tarixi
-    so'rovi + Customer bonusi + mavjud kartochka tekshiruvi ketardi va
-    har SKU uchun bundle normasi qayta so'ralardi — 58 mijozda mingdan
-    oshiq so'rov. Endi uch bulk so'rov tsikl boshida bir marta
-    bajariladi, bundle normalar ham oldindan keshga yig'iladi.
+    mijoz berilsa — faqat o'sha mijozga (mavjud qatorlarga yetishmagan
+    SKU'larni qo'shadi), berilmasa — 90 kunda xarid qilgan barcha
+    mijozlarga.
 
-    BARDOSHLILIK: bitta mijozning kartochkasi saqlanmasa (masalan
-    ichidagi SKU boshqa guruhga ko'chirilgan bo'lsa) butun jarayon
-    to'xtab qolmaydi — o'sha mijoz `xatolar`ga yoziladi, qolganlari
-    to'ldiriladi.
+    TEZLIK (2026-10-29): bulk so'rovlar tsikl boshida bir marta,
+    bundle normalar oldindan keshga yig'iladi.
+
+    BARDOSHLILIK: bitta mijoz saqlanmasa (masalan ichidagi SKU boshqa
+    guruhga ko'chirilgan bo'lsa) butun jarayon to'xtab qolmaydi — o'sha
+    mijoz `xatolar`ga yoziladi, qolganlari to'ldiriladi.
     """
     rollar = set(frappe.get_roles())
     if not rollar & {"System Manager", "Sales Manager", "kassa", "investor"}:
@@ -451,31 +455,17 @@ def qoralama_toldir(mijoz=None):
             """,
             KUNLAR,
         )]
+    mijozlar = [m for m in mijozlar if frappe.db.exists("Customer", m)]
 
     natija = {"yaratildi": 0, "qator_qoshildi": 0, "otkazildi": 0,
               "normasiz": [], "xatolar": []}
     if not mijozlar:
         return natija
 
-    # --- uchta bulk so'rov: tarix, bonuslar, mavjud kartochkalar
     tarixlar = _tarix_qatorlari(mijozlar)
     if not tarixlar:
         natija["otkazildi"] = len(mijozlar)
         return natija
-
-    bonuslar = dict(frappe.db.sql(
-        """
-        SELECT name, IFNULL(custom_bonus_foiz, 0) FROM `tabCustomer`
-        WHERE name IN %(mijozlar)s
-        """,
-        {"mijozlar": tuple(mijozlar)},
-    ))
-    mavjudlar = dict(frappe.db.sql(
-        """
-        SELECT mijoz, name FROM `tabMijoz Kartochkasi` WHERE mijoz IN %(mijozlar)s
-        """,
-        {"mijozlar": tuple(mijozlar)},
-    ))
 
     # tsiklda bundle normasi so'ralmasin — barcha SKU bir marta keshga
     bundle_oldindan({sku for t in tarixlar.values() for sku in t})
@@ -486,24 +476,19 @@ def qoralama_toldir(mijoz=None):
             natija["otkazildi"] += 1
             continue
 
-        bonus = flt(bonuslar.get(m))
-        mavjud_nom = mavjudlar.get(m)
+        doc = frappe.get_doc("Customer", m)
+        bor_skular = {q.sku for q in (doc.custom_karta_qatorlar or [])}
+        yangi_karta = not bor_skular
+        bonus = flt(doc.custom_bonus_foiz)
 
-        if mavjud_nom:
-            doc = frappe.get_doc("Mijoz Kartochkasi", mavjud_nom)
-            bor_skular = {q.sku for q in doc.qatorlar}
-            if not flt(doc.bonus_foiz) and bonus:
-                doc.bonus_foiz = bonus
-        else:
-            doc = frappe.get_doc({
-                "doctype": "Mijoz Kartochkasi",
-                "mijoz": m,
-                "holat": "Qoralama",
-                "bonus_foiz": bonus,
-                "kartochka_sana": nowdate(),
-                "izoh": "Avto-qoralama: so'nggi %s kunlik sotuv tarixidan" % KUNLAR,
-            })
-            bor_skular = set()
+        if yangi_karta:
+            if not doc.custom_karta_holat:
+                doc.custom_karta_holat = "Qoralama"
+            if not doc.custom_kartochka_sana:
+                doc.custom_kartochka_sana = nowdate()
+            if not doc.custom_karta_izoh:
+                doc.custom_karta_izoh = (
+                    "Avto-qoralama: so'nggi %s kunlik sotuv tarixidan" % KUNLAR)
 
         qoshildi = 0
         for sku, t in sorted(tarix.items()):
@@ -512,7 +497,7 @@ def qoralama_toldir(mijoz=None):
             norma = bundle_normasi(sku)
             if not norma:
                 natija["normasiz"].append("%s / %s" % (m, sku))
-            doc.append("qatorlar", {
+            doc.append("custom_karta_qatorlar", {
                 "sku": sku,
                 "norma": norma,
                 "sotuv_narxi": flt(t.rate),
@@ -528,7 +513,7 @@ def qoralama_toldir(mijoz=None):
 
         # SAVEPOINT: xato bo'lgan mijozni YAKKA o'zini qaytaradi.
         # Oddiy frappe.db.rollback() butun tranzaksiyani — ya'ni shu
-        # tsiklda allaqachon muvaffaqiyatli saqlangan kartochkalarni ham —
+        # tsiklda allaqachon muvaffaqiyatli saqlangan mijozlarni ham —
         # bekor qilib yuborardi.
         sp = "qoralama_%d" % id(doc)
         frappe.db.savepoint(sp)
@@ -539,9 +524,9 @@ def qoralama_toldir(mijoz=None):
             natija["xatolar"].append("%s: %s" % (m, str(e)[:200]))
             continue
 
-        if mavjud_nom:
-            natija["qator_qoshildi"] += qoshildi
-        else:
+        if yangi_karta:
             natija["yaratildi"] += 1
+        else:
+            natija["qator_qoshildi"] += qoshildi
 
     return natija

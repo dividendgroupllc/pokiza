@@ -231,7 +231,7 @@ tr.jami.pos td { background: var(--green-bg); }
 			{% set o = m.maqsad.kg_osish if m.maqsad.kg_osish is not none else m.maqsad.summa_osish %}
 			<div class="banner">Maqsad: {% if m.maqsad.izoh %}{{ m.maqsad.izoh|e }}{% elif o is not none and o > 0 %}savdoni kamida <b>{{ son(o, 0) }}%</b> oshirish.{% else %}{{ m.keyingi }} oyi rejasini bajarish.{% endif %}</div>
 			{% else %}
-			<p class="empty">{{ m.keyingi_yil }} uchun maqsad kiritilmagan (Mijoz Kartochkasi → Oylik maqsadlar).</p>
+			<p class="empty">{{ m.keyingi_yil }} uchun maqsad kiritilmagan (Customer → Kartochka → Oylik maqsadlar).</p>
 			{% endif %}
 		</div>
 	</div>

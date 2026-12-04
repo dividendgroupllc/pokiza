@@ -45,15 +45,19 @@ def parse_tolov_sharti(text):
 
 def execute():
     create_custom_fields(FIELDS, ignore_validate=True)
-    frappe.reload_doc("pokiza_for_business", "doctype", "mijoz_kartochkasi")
-    for r in frappe.get_all("Mijoz Kartochkasi", fields=["name", "tolov_sharti", "tolov_foiz", "tolov_kuni"]):
-        if r.tolov_foiz or r.tolov_kuni:
-            continue
-        parsed = parse_tolov_sharti(r.tolov_sharti)
-        if parsed:
-            # set_value: on_update (narx sinxroni) ishga tushmasin
-            frappe.db.set_value("Mijoz Kartochkasi", r.name, {"tolov_foiz": parsed[0], "tolov_kuni": parsed[1]},
-                                update_modified=False)
+    # 2026-12-04: Mijoz Kartochkasi Customer'ga ko'chirilib o'chirildi —
+    # eski bazalarda bu bo'lim allaqachon bajarilgan, yangi o'rnatishda
+    # doctype yo'q (keyingi patchlar maydonlarni Customer'da yaratadi)
+    if frappe.db.exists("DocType", "Mijoz Kartochkasi"):
+        frappe.reload_doc("pokiza_for_business", "doctype", "mijoz_kartochkasi")
+        for r in frappe.get_all("Mijoz Kartochkasi", fields=["name", "tolov_sharti", "tolov_foiz", "tolov_kuni"]):
+            if r.tolov_foiz or r.tolov_kuni:
+                continue
+            parsed = parse_tolov_sharti(r.tolov_sharti)
+            if parsed:
+                # set_value: on_update (narx sinxroni) ishga tushmasin
+                frappe.db.set_value("Mijoz Kartochkasi", r.name, {"tolov_foiz": parsed[0], "tolov_kuni": parsed[1]},
+                                    update_modified=False)
 
     frappe.reload_doc("pokiza_for_business", "doctype", "nazorat_sozlamalari")
     s = frappe.get_single("Nazorat Sozlamalari")

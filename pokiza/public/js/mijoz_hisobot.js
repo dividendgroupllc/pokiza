@@ -1,4 +1,4 @@
-// Oylik mijoz hisoboti (PDF): Customer va Mijoz Kartochkasi formalarida tugma.
+// Oylik mijoz hisoboti (PDF): Customer formasida tugma.
 // PDF serverda yasaladi: pokiza.api.mijoz_hisobot.yuklab_ol
 window.pokiza_mijoz_hisobot = function (mijoz) {
 	const OY = ["Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun", "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr"];
@@ -15,7 +15,7 @@ window.pokiza_mijoz_hisobot = function (mijoz) {
 			{
 				fieldname: "oy", fieldtype: "Select", label: __("Oy"), reqd: 1,
 				options: variantlar, default: variantlar[1].value,
-				description: __("Tanlangan oy o'tgan oyga nisbatan solishtiriladi. Keyingi oy maqsadi Mijoz Kartochkasi → Oylik maqsadlar jadvalidan olinadi."),
+				description: __("Tanlangan oy o'tgan oyga nisbatan solishtiriladi. Keyingi oy maqsadi Customer → Kartochka → Oylik maqsadlar jadvalidan olinadi."),
 			},
 		],
 		primary_action_label: __("PDF yuklab olish"),

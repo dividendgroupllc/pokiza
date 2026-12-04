@@ -44,3 +44,6 @@ pokiza.patches.v0_0.nazorat_himoya_defaults
 pokiza.patches.v0_0.ai_roli_maydoni
 pokiza.patches.v0_0.add_kontrol_marj_fields
 pokiza.patches.v0_0.add_kontragent_balans_field
+pokiza.patches.v0_0.add_mijoz_karta_customer_fields
+pokiza.patches.v0_0.move_kartochka_to_customer
+pokiza.patches.v0_0.drop_mijoz_kartochkasi

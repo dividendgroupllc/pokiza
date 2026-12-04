@@ -50,9 +50,11 @@ app_include_js = ["/assets/pokiza/js/supplier_quick_entry.js"]
 doctype_js = {
 	"BOM": "public/js/bom.js",
 	"User": "public/js/user_nazorat.js",
-	"Customer": ["public/js/mijoz_hisobot.js", "public/js/kontragent_balans.js"],
+	# mijoz_kartochka.js — Customer ichidagi «Kartochka» tabi (2026-12-04:
+	# Mijoz Kartochkasi doctype'i Customer'ga ko'chirildi)
+	"Customer": ["public/js/mijoz_hisobot.js", "public/js/kontragent_balans.js",
+		"public/js/mijoz_kartochka.js"],
 	"Supplier": "public/js/kontragent_balans.js",
-	"Mijoz Kartochkasi": "public/js/mijoz_hisobot.js",
 	"Payment Entry": "public/js/payment_entry.js",
 	"Purchase Invoice": "public/js/purchase_invoice.js",
 	"Sales Invoice": "public/js/sales_invoice.js",
@@ -185,11 +187,15 @@ doc_events = {
 		"on_submit": "pokiza.events.bom.on_submit",
 		"on_update_after_submit": "pokiza.events.bom.on_update_after_submit",
 	},
-	# Kartochka narxi -> mijoz kesimidagi Item Price (pokiza/api/narx.py):
+	# Customer ichidagi «Kartochka» bo'limi (pokiza/events/customer.py):
+	# validate — kartochka zanjiri (guruh/takror tekshiruv, tartib, tannarx,
+	# jurnal), FAQAT kartochka maydonlari o'zgarganda; on_update — kartochka
+	# narxi -> mijoz kesimidagi Item Price sinxroni (pokiza/api/narx.py),
 	# shundan keyin kartochka narxini ERPNext'ning o'zi ustun qo'yadi va
 	# apply_price_list uni prays-list narxiga almashtirib yubormaydi
-	"Mijoz Kartochkasi": {
-		"on_update": "pokiza.api.narx.kartochka_on_update",
+	"Customer": {
+		"validate": "pokiza.events.customer.validate",
+		"on_update": "pokiza.events.customer.on_update",
 	},
 	"Kassa": {
 		"on_submit": [

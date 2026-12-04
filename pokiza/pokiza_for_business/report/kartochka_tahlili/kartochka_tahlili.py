@@ -64,19 +64,37 @@ def execute(filters=None):
 # ---------------------------------------------------------------- manbalar
 
 def _kartochkalar(filters):
-    shart, qiymat = ["1=1"], {}
+    """2026-12-04: kartochka Customer ichida. «Kartochkali mijoz» ta'rifi:
+    karta qatori BOR, yoki holat kiritilgan (bo'sh/qoralama kartochkalar ham
+    ko'rinsin — «Aktiv qator yo'q» muammosi bilan), yoki to'lov kelishuvi
+    (tolov_foiz / oldingi tovar sharti) bor Customer. name == mijoz (eski
+    autoname field:mijoz ham shunday edi, hisobot ichki tuzilishi
+    o'zgarmadi)."""
+    shart, qiymat = ["""(
+        EXISTS (SELECT 1 FROM `tabMijoz Kartochka Qatori` q
+                WHERE q.parent = c.name AND q.parenttype = 'Customer'
+                  AND q.parentfield = 'custom_karta_qatorlar')
+        OR IFNULL(c.custom_karta_holat, '') != ''
+        OR IFNULL(c.custom_tolov_foiz, 0) > 0
+        OR IFNULL(c.custom_oldingi_tovar_sharti, 0) = 1)"""], {}
     if filters.get("mijoz"):
-        shart.append("mijoz = %(mijoz)s")
+        shart.append("c.name = %(mijoz)s")
         qiymat["mijoz"] = filters.mijoz
     if filters.get("holat"):
-        shart.append("holat = %(holat)s")
+        shart.append("c.custom_karta_holat = %(holat)s")
         qiymat["holat"] = filters.holat
     return frappe.db.sql(
         """
-        SELECT name, mijoz, holat, hudud, masul, bonus_foiz, limit_summa,
-               tolov_sharti, tolov_foiz, tolov_kuni, oldingi_tovar_sharti
-        FROM `tabMijoz Kartochkasi`
-        WHERE %s ORDER BY mijoz
+        SELECT c.name AS name, c.name AS mijoz,
+               c.custom_karta_holat AS holat, c.custom_hudud AS hudud,
+               c.custom_masul AS masul, c.custom_bonus_foiz AS bonus_foiz,
+               c.custom_limit_summa AS limit_summa,
+               c.custom_tolov_sharti AS tolov_sharti,
+               c.custom_tolov_foiz AS tolov_foiz,
+               c.custom_tolov_kuni AS tolov_kuni,
+               c.custom_oldingi_tovar_sharti AS oldingi_tovar_sharti
+        FROM `tabCustomer` c
+        WHERE %s ORDER BY c.name
         """ % " AND ".join(shart),
         qiymat,
         as_dict=True,
@@ -84,7 +102,7 @@ def _kartochkalar(filters):
 
 
 def _qator_map(kartochka_nomlari):
-    """{kartochka: [qatorlar]} — barcha child qatorlar bitta so'rovda."""
+    """{mijoz: [qatorlar]} — barcha child qatorlar bitta so'rovda."""
     if not kartochka_nomlari:
         return {}
     natija = {}
@@ -94,7 +112,8 @@ def _qator_map(kartochka_nomlari):
                sotuv_narxi, bonus_foiz, bonus_keyin_narx, tannarx,
                marja_som, marja_foiz
         FROM `tabMijoz Kartochka Qatori`
-        WHERE parenttype = 'Mijoz Kartochkasi' AND parent IN %(k)s
+        WHERE parenttype = 'Customer' AND parentfield = 'custom_karta_qatorlar'
+          AND parent IN %(k)s
         ORDER BY parent, idx
         """,
         {"k": tuple(kartochka_nomlari)},
@@ -193,15 +212,15 @@ def _jurnal_oxirgi(mijozlar):
 
 
 def _maqsad_map(kartochka_nomlari, sana):
-    """{kartochka: (maqsad_kg, maqsad_summa)} — sana tushgan oy uchun."""
+    """{mijoz: (maqsad_kg, maqsad_summa)} — sana tushgan oy uchun."""
     if not kartochka_nomlari:
         return {}
     d = getdate(sana)
     return {p: (flt(kg), flt(s)) for p, kg, s in frappe.db.sql(
         """
         SELECT parent, maqsad_kg, maqsad_summa FROM `tabMijoz Oylik Maqsad`
-        WHERE parenttype = 'Mijoz Kartochkasi' AND parent IN %(k)s
-          AND yil = %(y)s AND oy = %(o)s
+        WHERE parenttype = 'Customer' AND parentfield = 'custom_oylik_maqsadlar'
+          AND parent IN %(k)s AND yil = %(y)s AND oy = %(o)s
         """,
         {"k": tuple(kartochka_nomlari), "y": d.year, "o": OYLAR[d.month - 1]},
     )}

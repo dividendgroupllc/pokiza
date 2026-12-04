@@ -77,9 +77,13 @@ def postavshik(ctx: Ctx):
 
 
 def _kartochka_shartlari():
+    # 2026-12-04: kartochka Customer ichida — maydon nomlari o'zgardi,
+    # pastdagi kod eski nomlar bilan ishlayverishi uchun alias beramiz
     return {r.mijoz: r for r in frappe.get_all(
-        "Mijoz Kartochkasi", filters={"tolov_foiz": [">", 0]},
-        fields=["mijoz", "tolov_foiz", "tolov_kuni", "tolov_sharti"])}
+        "Customer", filters={"custom_tolov_foiz": [">", 0]},
+        fields=["name as mijoz", "custom_tolov_foiz as tolov_foiz",
+                "custom_tolov_kuni as tolov_kuni",
+                "custom_tolov_sharti as tolov_sharti"])}
 
 
 @metric("C2", "Mijozlardan to'lov (debitorlik)", "mijoz", "oy", "buxgalteriya", additive=False, davrlar=("oy",))
@@ -120,7 +124,7 @@ def debitorlik(ctx: Ctx):
                      "rang": (SARIQ if oshgan > 1000 else YASHIL) if kelmagan else (QIZIL if oshgan > 1000 else YASHIL)})
     buzgan = [r for r in rows if r["holat"] == "buzildi"]
     out = {"fakt": len(buzgan), "rang": YASHIL if not buzgan else QIZIL,
-           "manba": "Mijoz Kartochkasi shartlari + GL qarz qoldig'i (to'lov kuni holatiga)"}
+           "manba": "Customer → Kartochka shartlari + GL qarz qoldig'i (to'lov kuni holatiga)"}
     if not ctx.full:
         return out
     rows.sort(key=lambda r: -r["oshgan"])
@@ -133,7 +137,7 @@ def debitorlik(ctx: Ctx):
                    "kelishuvsiz_qarz": round(sum(sharsiz.values()))}
     if sharsiz:
         out["izoh"] = [f"{len(sharsiz)} ta qarzdor mijozda to'lov kelishuvi kiritilmagan "
-                       f"({round(sum(sharsiz.values())):,} so'm) — Mijoz Kartochkasi'da to'ldiring."]
+                       f"({round(sum(sharsiz.values())):,} so'm) — Customer → Kartochka bo'limida to'ldiring."]
     return out
 
 
@@ -141,10 +145,10 @@ def debitorlik(ctx: Ctx):
 def nazoratdagi_mijozlar(ctx: Ctx):
     """'Keyingi tovardan oldin oldingisini yopish' sharti belgilangan mijozlar: qarz oxirgi fakturadan katta
     bo'lsa — oldingi tovar puli yopilmagan; yangi tovar berishdan oldin farqni undirish kerak."""
-    mijozlar = frappe.get_all("Mijoz Kartochkasi", filters={"oldingi_tovar_sharti": 1}, pluck="mijoz")
+    mijozlar = frappe.get_all("Customer", filters={"custom_oldingi_tovar_sharti": 1}, pluck="name")
     if not mijozlar:
         return {"fakt": None, "izoh": ["Hech bir mijoz kartochkasida 'keyingi tovardan oldin oldingisini yopadi' "
-                                       "belgilanmagan."], "manba": "Mijoz Kartochkasi"}
+                                       "belgilanmagan."], "manba": "Customer → Kartochka"}
     qoldiq = _qoldiq("Customer", ctx.t)
     rows = []
     for m in mijozlar:
@@ -160,7 +164,7 @@ def nazoratdagi_mijozlar(ctx: Ctx):
                          "yopishi_kerak": round(qarz - oxirgi)})
     rows.sort(key=lambda r: -r["yopishi_kerak"])
     out = {"fakt": len(rows), "rang": YASHIL if not rows else QIZIL,
-           "manba": f"Mijoz Kartochkasi (shart) + GL qarz {ctx.t} holatiga"}
+           "manba": f"Customer → Kartochka (shart) + GL qarz {ctx.t} holatiga"}
     if ctx.full:
         out["tafsilot"] = rows
         out["qism"] = {"nazoratdagi": len(mijozlar), "yopmaganlar": len(rows)}

@@ -57,9 +57,10 @@ def _kartochka_narxlari(mijoz):
         """
         SELECT q.sku, IFNULL(i.sales_uom, i.stock_uom) AS uom, q.sotuv_narxi
         FROM `tabMijoz Kartochka Qatori` q
-        JOIN `tabMijoz Kartochkasi` k ON k.name = q.parent
         JOIN `tabItem` i ON i.name = q.sku
-        WHERE k.mijoz = %s AND q.status = 'Aktiv' AND q.sotuv_narxi > 0
+        WHERE q.parent = %s AND q.parenttype = 'Customer'
+          AND q.parentfield = 'custom_karta_qatorlar'
+          AND q.status = 'Aktiv' AND q.sotuv_narxi > 0
         """,
         mijoz,
         as_dict=True,
@@ -141,7 +142,17 @@ def sinxronla_hammasi():
     valyuta = frappe.get_cached_value("Price List", PRAYS_LIST, "currency")
     jami = {"mijoz": 0, "yaratildi": 0, "yangilandi": 0, "ochirildi": 0, "xatolar": []}
 
-    for mijoz in frappe.get_all("Mijoz Kartochkasi", pluck="mijoz"):
+    # kartochka qatori BOR mijozlar + mijoz-narxi QOLIB KETGAN mijozlar
+    # (qatorlari o'chirilganlarning Item Price'lari ham tozalansin)
+    mijozlar = {m[0] for m in frappe.db.sql(
+        """SELECT DISTINCT parent FROM `tabMijoz Kartochka Qatori`
+           WHERE parenttype = 'Customer' AND parentfield = 'custom_karta_qatorlar'"""
+    )} | {m[0] for m in frappe.db.sql(
+        """SELECT DISTINCT customer FROM `tabItem Price`
+           WHERE price_list = %s AND IFNULL(customer, '') != ''""", PRAYS_LIST
+    )}
+
+    for mijoz in sorted(mijozlar):
         # har mijoz YAKKA savepoint ichida — bittasi yiqilsa qolgani qoladi
         sp = "narx_%s" % abs(hash(mijoz))
         frappe.db.savepoint(sp)
@@ -158,6 +169,6 @@ def sinxronla_hammasi():
     return jami
 
 
-def kartochka_on_update(doc, method=None):
-    """Mijoz Kartochkasi saqlanganda mijoz narxlarini yangilaydi."""
-    sinxronla(doc.mijoz)
+# 2026-12-04: kartochka Customer ichiga ko'chdi — sinxron endi
+# pokiza.events.customer.on_update dan (faqat kartochka o'zgarganda)
+# chaqiriladi; alohida hook funksiyasi kerak emas.

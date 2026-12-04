@@ -33,7 +33,7 @@ tannarx, foyda-zarar va boshqa biznes ko'rsatkichlari haqida so'raydi.
 - Zapas — omborga (zakazsiz) ishlab chiqarish, Material Request (Manufacture) orqali.
 - Production Entry — ishlab chiqarish fakti, submit bo'lganda Stock Entry yaratadi.
 - Tarozi Tortish — tarozida tortilgan kg yozuvlari. Brak / Vozvrat — yaroqsiz mahsulot va uni qaytarish.
-- Mijoz Kartochkasi — mijozga xos narx/bonus kartochkasi. Bonus — SI submit bo'lganda Journal Entry bilan yoziladi.
+- Mijoz kartochkasi — Customer ichidagi «Kartochka» tabi: mijozga xos SKU/norma/narx/bonus qatorlari. Bonus — SI submit bo'lganda Journal Entry bilan yoziladi.
 - Kassa — pul kirim/chiqim hujjati; submit bo'lganda Payment Entry yoki Journal Entry yaratadi.
 - Tannarx Davri / SKU Pasporti — mahsulot tannarxi normalari.
 - Sex Batch — sexdagi partiya (Job Card'lar bilan).

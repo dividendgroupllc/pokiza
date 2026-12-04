@@ -180,18 +180,23 @@ def kartochkalarga_qolla(sinov=1):
     """
     from frappe.utils import cint
 
-    if not frappe.has_permission("Mijoz Kartochkasi", "write"):
+    if not frappe.has_permission("Customer", "write"):
         frappe.throw(_("Huquq yo'q"))
 
     sinov = cint(sinov)
     natija = {"kartochka": 0, "ozgardi": 0, "tegilmadi": 0,
               "xatolar": [], "sinov": bool(sinov)}
 
-    for nom in frappe.get_all("Mijoz Kartochkasi", pluck="name"):
-        doc = frappe.get_doc("Mijoz Kartochkasi", nom)
+    # 2026-12-04: kartochka Customer ichida — qatori bor mijozlar bo'ylab
+    mijozlar = [m[0] for m in frappe.db.sql(
+        """SELECT DISTINCT parent FROM `tabMijoz Kartochka Qatori`
+           WHERE parenttype = 'Customer' AND parentfield = 'custom_karta_qatorlar'
+           ORDER BY parent""")]
+    for nom in mijozlar:
+        doc = frappe.get_doc("Customer", nom)
         natija["kartochka"] += 1
-        eski = [q.name for q in doc.qatorlar]
-        yangi = saralangan(doc.qatorlar)
+        eski = [q.name for q in doc.custom_karta_qatorlar]
+        yangi = saralangan(doc.custom_karta_qatorlar)
 
         if [q.name for q in yangi] == eski:
             natija["tegilmadi"] += 1
@@ -201,7 +206,7 @@ def kartochkalarga_qolla(sinov=1):
         if sinov:
             continue
 
-        doc.qatorlar = yangi
+        doc.custom_karta_qatorlar = yangi
         sp = "tartib_%s" % abs(hash(nom))
         frappe.db.savepoint(sp)
         try:
@@ -209,7 +214,7 @@ def kartochkalarga_qolla(sinov=1):
         except Exception as e:
             frappe.db.rollback(save_point=sp)
             natija["ozgardi"] -= 1
-            natija["xatolar"].append("%s: %s" % (doc.mijoz, str(e)[:160]))
+            natija["xatolar"].append("%s: %s" % (nom, str(e)[:160]))
 
     return natija
 
