@@ -170,3 +170,14 @@ function setSalesItemQuery(frm) {
         },
     }));
 }
+
+// Hujjat vaqti: yangi schyotda vaqt 17:00 (sana — kiritgan kun). Server ham har saqlash/submitda
+// shu vaqtni qo'yadi (pokiza/events/vaqt.py) — bu faqat formada darhol ko'rinishi uchun
+frappe.ui.form.on("Sales Invoice", {
+    onload(frm) {
+        if (frm.is_new()) {
+            frm.set_value("set_posting_time", 1);
+            frm.set_value("posting_time", "17:00:00");
+        }
+    }
+});

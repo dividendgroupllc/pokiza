@@ -219,8 +219,19 @@ doc_events = {
 		"on_cancel": "pokiza.api.navbat.so_on_cancel",
 		"on_trash": "pokiza.api.navbat.so_on_trash",
 	},
+	# Hujjat vaqti avtomatik (pokiza/events/vaqt.py): sana hujjatdagidek, vaqt — PI 09:00,
+	# farsh 11:00, GP 14:00, SI 17:00 (kun ichida kirim -> ishlab chiqarish -> sotuv tartibi)
+	"Purchase Invoice": {
+		"before_validate": "pokiza.events.vaqt.purchase_invoice",
+	},
+	"Stock Entry": {
+		"before_validate": "pokiza.events.vaqt.stock_entry",
+	},
 	"Sales Invoice": {
-		"before_validate": "pokiza.events.sales_invoice.before_validate",
+		"before_validate": [
+			"pokiza.events.sales_invoice.before_validate",
+			"pokiza.events.vaqt.sales_invoice",
+		],
 		"before_submit": "pokiza.events.sales_invoice.before_submit",
 		"on_submit": [
 			"pokiza.api.navbat.si_on_submit",
