@@ -104,7 +104,6 @@ def execute(filters=None):
 
     data = []
     jami_kirim = jami_chiqim = 0.0
-    jami_kirim_summa = jami_chiqim_summa = 0.0
     for r in rows:
         kalit = (r.item_code, r.warehouse)
         oldingi = balans.get(kalit, 0.0)
@@ -129,11 +128,6 @@ def execute(filters=None):
             jami_kirim += kirim_dona
         if chiqim_dona:
             jami_chiqim += chiqim_dona
-        # jami summalar (summary kartochkalari uchun) — belgisi bo'yicha
-        if svd > 0:
-            jami_kirim_summa += svd
-        elif svd < 0:
-            jami_chiqim_summa += -svd
 
         data.append({
             "sana": r.posting_date,
@@ -172,14 +166,11 @@ def execute(filters=None):
         {"fieldname": "voucher_type", "label": _("Voucher Type"), "fieldtype": "Data", "width": 100, "hidden": 1},
     ]
 
+    # summa kartochkalari olib tashlandi (egasi 2026-12-06): faqat miqdor
     report_summary = [
         {"value": flt(boshlangich, 3), "label": _("Boshlang'ich qoldiq"), "datatype": "Float", "indicator": "Blue"},
         {"value": flt(jami_kirim, 3), "label": _("Jami kirim (dona)"), "datatype": "Float", "indicator": "Green"},
-        {"value": flt(jami_kirim_summa), "label": _("Jami kirim tannarxi (summa)"), "datatype": "Currency",
-         "currency": "UZS", "indicator": "Green"},
         {"value": flt(jami_chiqim, 3), "label": _("Jami chiqim (dona)"), "datatype": "Float", "indicator": "Red"},
-        {"value": flt(jami_chiqim_summa), "label": _("Jami chiqim tannarxi (summa)"), "datatype": "Currency",
-         "currency": "UZS", "indicator": "Red"},
         {"value": flt(songgi, 3), "label": _("So'nggi qoldiq"), "datatype": "Float", "indicator": "Blue"},
     ]
 
