@@ -59,6 +59,14 @@
                 reqd: 1
             },
             {
+                // standart — ikkalasi ham: qoralamalar ham ko'rinib tursin (egasi 2026-12-06)
+                fieldname: "holat",
+                label: __("Ҳолат"),
+                fieldtype: "MultiSelectList",
+                default: ["Тасдиқланган", "Қоралама"],
+                get_data: () => ["Тасдиқланган", "Қоралама"].map((v) => ({ value: v, description: "" }))
+            },
+            {
                 fieldname: "korinish",
                 label: __("Кўриниш"),
                 fieldtype: "Select",
@@ -165,6 +173,9 @@
                 value = default_formatter(value, row, column, data);
             }
             if (!data) return value;
+            if (column.fieldname === "holat" && data.holat === "Қоралама") {
+                return `<span style="color:#b45309; font-weight:600;">${value}</span>`;
+            }
             if (column.fieldname === "pe" && data.pe) {
                 return `<a href="/app/production-entry/${encodeURIComponent(data.pe)}">${frappe.utils.escape_html(data.pe)}</a>`;
             }

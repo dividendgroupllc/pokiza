@@ -30,6 +30,9 @@ TUR_FARSH, TUR_QADOQ, TUR_PERESORT, TUR_TUSHONKA = "Фарш ишлаб чиқа
 KOR_NAKLADNOY, KOR_KUNLIK, KOR_DAVR = "Накладной бўйича", "Кунлик", "Давр жами"
 VYDANO, POLUCHENO, BALANS = "ВЫДАНО", "ПОЛУЧЕНО", "БАЛАНС"
 KG = ("кг", "kg", "Kg", "КГ")
+# hujjat holati (Prixod / Prodaja Sheets bilan bir xil). Filtr bo'sh bo'lsa — ikkalasi ham
+HOLAT = {"Тасдиқланган": 1, "Қоралама": 0}
+HOLAT_NOMI = {v: k for k, v in HOLAT.items()}
 
 
 # ---------------------------------------------------------------- yordamchilar
@@ -102,7 +105,8 @@ def kenglik_moslash(columns, data):
 
 # jamlangan ko'rinishlarda ma'nosi yo'q (bitta qatorda ko'p hujjat) — ustun umuman ko'rsatilmaydi.
 # Накладной'da hujjat raqami Номи'ning o'zida (havola bilan) — alohida "Ҳужжат" ustuni takror bo'lardi
-HUJJAT_USTUNLARI = {KOR_NAKLADNOY: {"hujjat"}, KOR_KUNLIK: {"vaqt", "kim", "hujjat", "pe"}, KOR_DAVR: {"sana", "vaqt", "kim", "hujjat", "pe"}}
+HUJJAT_USTUNLARI = {KOR_NAKLADNOY: {"hujjat"}, KOR_KUNLIK: {"holat", "vaqt", "kim", "hujjat", "pe"},
+                    KOR_DAVR: {"sana", "holat", "vaqt", "kim", "hujjat", "pe"}}
 
 
 def get_columns(korinish=KOR_NAKLADNOY):
@@ -128,6 +132,7 @@ def _ustunlar():
         {"fieldname": "chiqish", "label": _("Чиқиш %"), "fieldtype": "Percent", "width": 85, "precision": 1},
         {"fieldname": "kg_tannarx", "label": _("1 кг таннархи"), "fieldtype": "Currency", "width": 115},
         {"fieldname": "sana", "label": _("Сана"), "fieldtype": "Date", "width": 95},
+        {"fieldname": "holat", "label": _("Ҳолат"), "fieldtype": "Data", "width": 105},
         {"fieldname": "vaqt", "label": _("Вақт"), "fieldtype": "Data", "width": 60},
         {"fieldname": "kim", "label": _("Ким"), "fieldtype": "Data", "width": 130},
         {"fieldname": "hujjat", "label": _("Ҳужжат"), "fieldtype": "Link", "options": "Stock Entry", "width": 150},
@@ -139,18 +144,20 @@ def _ustunlar():
 
 def hujjatlar_ol(filters):
     """OrderedDict se -> {sana, vaqt, kim, tur, pe, chiqim: [qator], kirim: [qator]} (filtrlar qo'llangan)."""
+    # qoralama qiymati — saqlangan paytdagi baho (submitda qayta hisoblanadi)
+    holatlar = tuple(HOLAT[h] for h in _royxat(filters.get("holat")) if h in HOLAT) or (0, 1)
     rows = frappe.db.sql("""
-        SELECT se.name AS se, se.posting_date, se.posting_time, se.owner, se.stock_entry_type,
+        SELECT se.name AS se, se.posting_date, se.posting_time, se.owner, se.stock_entry_type, se.docstatus, se.custom_production_entry,
             d.name AS det, d.item_code, d.item_name, i.item_group, d.transfer_qty AS qty, d.stock_uom AS uom,
             d.s_warehouse, d.t_warehouse, d.amount, d.basic_amount, NULL AS svd, se.bom_no, b.item AS bom_item
         FROM `tabStock Entry Detail` d
         INNER JOIN `tabStock Entry` se ON se.name = d.parent
         INNER JOIN `tabItem` i ON i.name = d.item_code
         LEFT JOIN `tabBOM` b ON b.name = se.bom_no
-        WHERE se.docstatus = 1 AND se.stock_entry_type IN ('Manufacture', 'Repack')
+        WHERE se.docstatus IN %(holatlar)s AND se.stock_entry_type IN ('Manufacture', 'Repack')
           AND se.posting_date BETWEEN %(d1)s AND %(d2)s
         ORDER BY se.posting_date, se.posting_time, se.name, d.idx
-    """, {"d1": filters.from_date, "d2": filters.to_date}, as_dict=True)
+    """, {"d1": filters.from_date, "d2": filters.to_date, "holatlar": holatlar}, as_dict=True)
 
     # PE hujjat raqami bo'yicha bog'lanadi (sanasiga qaramay — PE va SE sanasi farq qilsa ham tur to'g'ri chiqadi)
     se_lar = list({r.se for r in rows})
@@ -161,7 +168,10 @@ def hujjatlar_ol(filters):
     docs = OrderedDict()
     for r in rows:
         h = docs.setdefault(r.se, {"se": r.se, "sana": r.posting_date, "vaqt": str(r.posting_time or "")[:5],
-                                   "kim": r.owner, "se_turi": r.stock_entry_type, "pe": pe_map.get(r.se),
+                                   "kim": r.owner, "se_turi": r.stock_entry_type,
+                                   "holat": HOLAT_NOMI.get(r.docstatus),
+                                   # qoralama PE havolasi hali yo'q (PE submitda SE yaratadi) — SE'dagi maydondan
+                                   "pe": pe_map.get(r.se) or r.custom_production_entry or None,
                                    "chiqim": [], "kirim": []})
         qiymat = flt(r.amount) if r.amount is not None else abs(flt(r.svd))
         q = {"item_code": r.item_code, "nomi": r.item_name or r.item_code, "tip": r.item_group,
@@ -284,7 +294,7 @@ def _blok(row_id, sarlavha, chiqim, kirim, jami, farsh_hujjatlar=None):
                  "nomi": BALANS, "balans": balans, "jami_balans": jami[0]})
     # har qatorda qaysi kun / hujjatga tegishli ekani ko'rinsin (va jadval filtri ishlasin)
     for r in rows[1:]:
-        for k in ("sana", "hujjat"):
+        for k in ("sana", "holat", "hujjat"):
             if sarlavha.get(k):
                 r[k] = sarlavha[k]
     return rows
@@ -294,7 +304,7 @@ def qurish(docs, korinish, filters):
     data, jami = [], [0.0]
     if korinish == KOR_NAKLADNOY:
         for h in docs.values():
-            data += _blok(h["se"], {"tip": h["tur"], "nomi": f"№ {h['se']}", "sana": h["sana"], "vaqt": h["vaqt"],
+            data += _blok(h["se"], {"tip": h["tur"], "nomi": f"№ {h['se']}", "sana": h["sana"], "holat": h["holat"], "vaqt": h["vaqt"],
                                     "kim": h["kim"], "hujjat": h["se"], "pe": h["pe"]}, h["chiqim"], h["kirim"], jami)
     elif korinish == KOR_KUNLIK:
         kunlar = OrderedDict()
