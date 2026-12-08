@@ -227,8 +227,68 @@ def schyot_qatorlari(customer, company=None, price_list=None, set_warehouse=None
             "kartochkadan": a.get("kartochkadan") or 0,
         })
 
+    _qoldiq_qoy(qatorlar)
     _majburiy_qoriqchi(qatorlar)
     return {"qatorlar": qatorlar, "tel": tel, "jami_mavjud": jami_mavjud}
+
+
+def _qoldiq_qoy(qatorlar):
+    """Har qatorga ombordagi joriy qoldiq (`custom_qoldiq`, jadvalda «Қолдиқ»
+    ustuni, 2026-12-08). Qatorlar `add_child` bilan joylanadi — ERPNext
+    handleri ishlamaydi, shuning uchun qoldiq shu yerda bitta so'rovda
+    olinadi."""
+    juftlar = {(q["item_code"], q["warehouse"]) for q in qatorlar if q.get("warehouse")}
+    if not juftlar:
+        return
+    bin_map = {
+        (r.item_code, r.warehouse): flt(r.actual_qty)
+        for r in frappe.db.sql(
+            """SELECT item_code, warehouse, actual_qty FROM `tabBin`
+            WHERE (item_code, warehouse) IN %s""",
+            (tuple(juftlar),),
+            as_dict=True,
+        )
+    }
+    for q in qatorlar:
+        q["custom_qoldiq"] = bin_map.get((q["item_code"], q.get("warehouse")), 0.0)
+
+
+@frappe.whitelist()
+def qoldiq(item_code, warehouse):
+    """Schyot formasidagi «Қолдиқ» ustuni uchun. Sotuvchi rolida Bin'ni
+    o'qish huquqi yo'q — shuning uchun Sales Invoice huquqi bilan shu
+    yerdan beriladi (faqat bitta son)."""
+    if not frappe.has_permission("Sales Invoice", "read"):
+        frappe.throw("Ruxsat yo'q", frappe.PermissionError)
+    return flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": warehouse}, "actual_qty"))
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def karta_item_query(doctype, txt, searchfield, start, page_len, filters):
+    """Sales Invoice qatorida tovar tanlash: FAQAT mijoz kartochkasidagi
+    Aktiv SKU'lar (egasi qarori 2026-12-08 — 2026-10-12 dagi «butun sotuv
+    guruhi ochiq» qarori bekor). Mijoz tanlanmagan bo'lsa ro'yxat bo'sh.
+    Server tomonda ham tekshiriladi (events/sales_invoice.py)."""
+    from pokiza.api.kartochka import aktiv_map
+
+    customer = (filters or {}).get("customer")
+    if not customer or not frappe.has_permission("Sales Invoice", "read"):
+        return []
+    skular = list(aktiv_map(customer))
+    if not skular:
+        return []
+    return frappe.db.sql(
+        """
+        SELECT i.name, i.item_name, i.item_group
+        FROM `tabItem` i
+        WHERE i.name IN %(skular)s AND i.disabled = 0
+          AND (i.name LIKE %(txt)s OR i.item_name LIKE %(txt)s)
+        ORDER BY i.item_name
+        LIMIT %(start)s, %(page_len)s
+        """,
+        {"skular": tuple(skular), "txt": f"%{txt}%", "start": int(start), "page_len": int(page_len)},
+    )
 
 
 def _majburiy_qoriqchi(qatorlar):

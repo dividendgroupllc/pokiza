@@ -70,6 +70,57 @@ def _return_tannarx_tekshir(doc) -> None:
     )
 
 
+def _qoldiq_yangila(doc) -> None:
+    """Qoralamada har qatorning «Қолдиқ» ustuni (custom_qoldiq) — ombordagi
+    joriy qoldiq (2026-12-08). ERPNext buni faqat update_stock=1 da
+    yangilaydi; bu yerda har doim. Tasdiqlangan schyotga tegilmaydi."""
+    if doc.docstatus != 0:
+        return
+    for row in doc.get("items") or []:
+        if row.item_code and row.warehouse:
+            row.custom_qoldiq = flt(frappe.db.get_value(
+                "Bin", {"item_code": row.item_code, "warehouse": row.warehouse}, "actual_qty"))
+
+
+def _kartochka_cheklov(doc) -> None:
+    """Faqat mijoz kartochkasidagi Aktiv SKU sotiladi (egasi qarori
+    2026-12-08). Kartochkada yo'q yoki Disabled tovar bo'lsa schyot
+    saqlanmaydi ham, tasdiqlanmaydi ham. Qaytarish (возврат) va ommaviy
+    qayta kiritish (flags.asl_muzlatish — asl schyot aynan ko'chiriladi)
+    bundan mustasno."""
+    if doc.docstatus == 2 or doc.flags.get("asl_muzlatish") or not doc.customer:
+        return
+    from pokiza.api.kartochka import aktiv_map
+
+    karta = aktiv_map(doc.customer)
+    mijoz = frappe.utils.escape_html(doc.customer_name or doc.customer)
+    tovarlar = [r for r in doc.get("items") or [] if r.item_code]
+    if not tovarlar:
+        return
+    if not karta:
+        frappe.throw(
+            _("<b>{0}</b> mijozining kartochkasida Aktiv tovar yo'q — sotib bo'lmaydi. "
+              "Avval Customer formasidagi «Kartochka» bo'limiga tovarlarni qo'shing.").format(mijoz),
+            title=_("Mijoz kartochkasi yo'q"),
+        )
+    yoq = []
+    for r in tovarlar:
+        if r.item_code not in karta and r.item_code not in yoq:
+            yoq.append(r.item_code)
+    if yoq:
+        royxat = "".join(
+            f"<li>{r.idx}-qator: <b>{frappe.utils.escape_html(r.item_name or r.item_code)}</b></li>"
+            for r in tovarlar if r.item_code in yoq
+        )
+        frappe.throw(
+            _("Quyidagi tovar(lar) <b>{0}</b> kartochkasida yo'q (yoki Disabled) — "
+              "bu mijozga sotib bo'lmaydi:").format(mijoz)
+            + f"<ul>{royxat}</ul>"
+            + _("Qatorni o'chiring yoki avval tovarni mijoz kartochkasiga Aktiv qilib qo'shing."),
+            title=_("Kartochkada yo'q tovar"),
+        )
+
+
 def before_validate(doc, method=None) -> None:
     """Zakaz ↔ tarozi fakt sinxroni (egasi talabi 2026-09-30).
 
@@ -82,9 +133,11 @@ def before_validate(doc, method=None) -> None:
         shuning uchun fakt keyin o'zgarsa ham schyot chetlab o'tolmaydi.
     """
     _return_tannarx_tekshir(doc)
+    _qoldiq_yangila(doc)
 
     if doc.get("is_return"):
         return
+    _kartochka_cheklov(doc)
     detallar = [r.so_detail for r in doc.get("items") or [] if r.get("so_detail")]
     if not detallar:
         return

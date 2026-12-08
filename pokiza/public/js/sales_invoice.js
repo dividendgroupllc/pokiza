@@ -4,11 +4,8 @@ frappe.ui.form.on("Sales Invoice", {
     },
 
     onload(frm) {
-        // Yangi hujjatda vaqt default 15:00 (qo'lda o'zgartirish mumkin).
-        // Ikki alohida set_value o'rniga bitta — har set_value formani
-        // qayta chizadi va `validate`/`refresh` zanjirini ishga tushiradi.
+        // Vaqt (17:00) — fayl oxiridagi handlerda
         if (frm.is_new() && !frm.doc.amended_from) {
-            frm.set_value({ set_posting_time: 1, posting_time: "15:00:00" });
             gpSkladDefault(frm);
         }
     },
@@ -17,7 +14,14 @@ frappe.ui.form.on("Sales Invoice", {
         setSalesItemQuery(frm);
     },
 
+    // ERPNext sales_common onload'da o'zining item_query'sini qo'yadi va
+    // biznikini bosib ketadi — forma to'liq chizilgach qayta qo'yamiz
+    onload_post_render(frm) {
+        setSalesItemQuery(frm);
+    },
+
     customer(frm) {
+        setSalesItemQuery(frm);
         if (!frm.doc.customer) return;
         // Itemlar ham, telefon ham BITTA server chaqiruvidan keladi
         mijozMalumotiniYuklash(frm);
@@ -158,17 +162,19 @@ function nolQatorlarniTozalash(frm) {
 }
 
 function setSalesItemQuery(frm) {
-    // Egasi qarori 2026-10-12: kartochkali mijozga ham BUTUN sotuv guruhi
-    // ochiq — kartada yo'q mahsulotni ham sotish mumkin (eski "faqat karta
-    // Aktiv SKU'lari" filtri olib tashlandi; kartadagilar baribir avto
-    // to'ldirishda karta narxi bilan tushadi).
-    frm.set_query("item_code", "items", () => ({
-        filters: {
-            disabled: 0,
-            is_sales_item: 1,
-            item_group: ["in", (frappe.boot.pokiza_sotuv_guruhlari || ["Сотув махсулотлари"])],
-        },
-    }));
+    // Egasi qarori 2026-12-08: avval MIJOZ tanlanadi, keyin qatorga faqat
+    // shu mijoz kartochkasidagi Aktiv SKU'lar chiqadi (2026-10-12 dagi
+    // «butun sotuv guruhi ochiq» qarori bekor). Server ham tekshiradi —
+    // kartochkada yo'q tovar bilan schyot saqlanmaydi.
+    frm.set_query("item_code", "items", () => {
+        if (!frm.doc.customer) {
+            frappe.show_alert({ message: __("Avval mijozni tanlang"), indicator: "orange" });
+        }
+        return {
+            query: "pokiza.api.mijoz.karta_item_query",
+            filters: { customer: frm.doc.customer || "" },
+        };
+    });
 }
 
 // Hujjat vaqti: yangi schyotda vaqt 17:00 (sana — kiritgan kun). Server ham har saqlash/submitda
@@ -181,3 +187,34 @@ frappe.ui.form.on("Sales Invoice", {
         }
     }
 });
+
+// «Қолдиқ» ustuni (2026-12-08): tovar yoki ombor tanlanganda shu ombordagi
+// joriy qoldiq darhol ko'rinadi. Saqlashda server ham yangilaydi.
+frappe.ui.form.on("Sales Invoice Item", {
+    item_code(frm, cdt, cdn) {
+        qoldiqQoy(frm, cdt, cdn);
+    },
+    warehouse(frm, cdt, cdn) {
+        qoldiqQoy(frm, cdt, cdn);
+    },
+});
+
+function qoldiqQoy(frm, cdt, cdn) {
+    const row = locals[cdt][cdn];
+    if (frm.doc.docstatus !== 0) return;
+    // ERPNext item_code tanlanganda omborni keyinroq qo'yadi — biroz kutamiz
+    setTimeout(() => {
+        const r = locals[cdt] && locals[cdt][cdn];
+        if (!r || !r.item_code) return;
+        const ombor = r.warehouse || frm.doc.set_warehouse;
+        if (!ombor) return;
+        frappe.call({
+            method: "pokiza.api.mijoz.qoldiq",
+            args: { item_code: r.item_code, warehouse: ombor },
+        }).then((res) => {
+            const cur = locals[cdt] && locals[cdt][cdn];
+            if (!cur || cur.item_code !== r.item_code) return;
+            frappe.model.set_value(cdt, cdn, "custom_qoldiq", flt(res.message));
+        });
+    }, 300);
+}
