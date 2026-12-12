@@ -255,6 +255,9 @@ doc_events = {
 # Nazorat tizimi: rahbar hisobotlari (vaqt — System Settings time_zone, Asia/Tashkent)
 scheduler_events = {
 	"cron": {
+		# to'lov taqvimi: oylik reja 08:00 dagi hisobotdan OLDIN tayyor bo'lsin
+		"0 7 1 * *": ["pokiza.nazorat.taqvim.oylik_reja"],
+		"30 9 * * *": ["pokiza.nazorat.taqvim.kunlik_eskalatsiya"],
 		"0 8 * * *": ["pokiza.nazorat.jadval.kunlik"],
 		"0 8 * * 1": ["pokiza.nazorat.jadval.haftalik"],
 		"0 8 1 * *": ["pokiza.nazorat.jadval.oylik"],

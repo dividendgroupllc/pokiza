@@ -40,6 +40,9 @@ KARTA_SARLAVHA = (
     "custom_bonus_foiz", "custom_limit_summa", "custom_kartochka_sana",
     "custom_karta_izoh", "custom_tolov_foiz", "custom_tolov_kuni",
     "custom_oldingi_tovar_sharti",
+    # to'lov taqvimi kelishuvi (2026-12-12)
+    "custom_qoldiq_turi", "custom_qoladigan_foiz", "custom_davr_turi",
+    "custom_davr_boshi_kuni", "custom_ish_kuniga_surish", "custom_kredit_blok",
 )
 
 
@@ -52,6 +55,9 @@ def _qator_izi(doc):
     for m in doc.get("custom_oylik_maqsadlar") or []:
         iz.append((m.name, m.yil, m.oy, flt(m.maqsad_kg), flt(m.maqsad_summa),
                    m.izoh or ""))
+    for t in doc.get("custom_tolov_kunlari") or []:
+        iz.append((t.name, t.kun, t.oy_siljishi or "", flt(t.ulush, 2),
+                   t.izoh or ""))
     return iz
 
 
@@ -78,6 +84,7 @@ def validate(doc, method=None):
     validate_maqsadlar(doc)
     validate_guruhlar(doc)
     validate_takror(doc)
+    kredit_limitni_sinxronla(doc)
     tartibga_keltir(doc)
     hisobla(doc)
     jurnalga_yoz(doc)
@@ -102,6 +109,106 @@ def validate_tolov_sharti(doc):
         frappe.throw(_("Har oy yopiladigan qism 0 dan 100 % gacha bo'lishi kerak"))
     if not 0 <= (doc.custom_tolov_kuni or 0) <= 28:
         frappe.throw(_("To'lov kuni 0 dan 28 gacha bo'lishi kerak (0 = naqd)"))
+    validate_taqvim_kelishuvi(doc)
+
+
+def validate_taqvim_kelishuvi(doc):
+    """To'lov taqvimi kelishuvi (2026-12-12).
+
+    IKKI FOIZNI SINXRONLASH: «qoladigan» (mijoz bilan gaplashish tili,
+    70/30 dagi 30) va «yopiladigan» (eski maydon, FIFO shkala shundan
+    yuradi, 70/30 dagi 70). Ikkita haqiqat manbai bo'lib qolmasligi uchun
+    bittasi o'zgarsa ikkinchisi avto to'g'rilanadi. Ustunlik qaysi maydon
+    HAQIQATAN o'zgarganiga beriladi — shunda eski mijozlarda 70 ni
+    tahrirlash ham, yangi mijozda 30 ni kiritish ham ishlaydi."""
+    turi = doc.get("custom_qoldiq_turi")
+    if not turi:
+        return
+
+    if turi == "Foiz":
+        if not 0 <= flt(doc.custom_qoladigan_foiz) <= 100:
+            frappe.throw(_("Qoladigan foiz 0 dan 100 % gacha bo'lishi kerak"))
+        old = doc.get_doc_before_save()
+        qoladigan_ozgardi = old is not None and (
+            flt(old.get("custom_qoladigan_foiz")) != flt(doc.custom_qoladigan_foiz))
+        if qoladigan_ozgardi or old is None or not flt(doc.custom_tolov_foiz):
+            doc.custom_tolov_foiz = 100.0 - flt(doc.custom_qoladigan_foiz)
+        else:
+            doc.custom_qoladigan_foiz = 100.0 - flt(doc.custom_tolov_foiz)
+        # «Foiz» kelishuvida limit ishlatilmaydi — Excelda ham 0 turadi
+        doc.custom_limit_summa = 0
+    elif turi == "Limit":
+        if flt(doc.custom_limit_summa) <= 0:
+            frappe.throw(_("«Limit» turidagi kelishuvda «Qoldiq limiti (so'm)» "
+                           "to'ldirilishi shart"))
+        doc.custom_qoladigan_foiz = 0
+
+    if doc.get("custom_davr_turi") == "Siljuvchi davr":
+        kun = int(doc.get("custom_davr_boshi_kuni") or 0)
+        if not 1 <= kun <= 28:
+            frappe.throw(_("Davr boshlanish kuni 1 dan 28 gacha bo'lishi kerak "
+                           "(oy uzunligi turlicha bo'lgani uchun 29–31 qabul "
+                           "qilinmaydi)"))
+
+    qatorlar = doc.get("custom_tolov_kunlari") or []
+    if not qatorlar:
+        return
+    korilgan, jami = set(), 0.0
+    for r in qatorlar:
+        if not 1 <= int(r.kun or 0) <= 31:
+            frappe.throw(_("To'lov kunlari: kun 1 dan 31 gacha bo'lishi kerak"))
+        kalit = (int(r.kun), r.oy_siljishi or "Keyingi oy")
+        if kalit in korilgan:
+            frappe.throw(_("To'lov kunlari: {0} ({1}) ikki marta kiritilgan")
+                         .format(r.kun, kalit[1]))
+        korilgan.add(kalit)
+        jami += flt(r.ulush)
+    if len(qatorlar) == 1 and not flt(qatorlar[0].ulush):
+        qatorlar[0].ulush = 100
+        jami = 100.0
+    if abs(jami - 100.0) > 0.01:
+        frappe.throw(_("To'lov kunlaridagi ulushlar yig'indisi 100 % bo'lishi "
+                       "kerak (hozir {0} %)").format(flt(jami, 2)))
+
+
+def kredit_limitni_sinxronla(doc):
+    """«Qoldiq limiti» -> ERPNext'ning o'z kredit limiti (2026-12-12).
+
+    Nega native jadval: ERPNext'da `check_credit_limit()` allaqachon bor —
+    u Sales Order/Sales Invoice saqlanganda ishga tushadi, oshgan bo'lsa
+    bloklaydi va faqat «Credit Controller» roli (Accounts Settings) ochadi.
+    Parallel ogohlantirish yozishdan ko'ra shu mexanizmga ulanish to'g'ri:
+    bitta haqiqat, standart xabar, standart chetlab o'tish yo'li.
+
+    FAQAT biz boshqargan qatorga tegamiz: «Limitdan oshsa bloklasin»
+    o'chirilsa yoki tur «Foiz» bo'lsa qator o'chiriladi, qo'lda kiritilgan
+    boshqa kompaniyalar qatori saqlanadi.
+    """
+    kompaniya = (frappe.defaults.get_user_default("Company")
+                 or frappe.db.get_single_value("Global Defaults", "default_company"))
+    if not kompaniya:
+        return
+
+    yoqilgan = (doc.get("custom_kredit_blok")
+                and doc.get("custom_qoldiq_turi") == "Limit"
+                and flt(doc.custom_limit_summa) > 0)
+
+    qatorlar = [r for r in (doc.get("credit_limits") or [])
+                if r.company != kompaniya]
+    if yoqilgan:
+        qatorlar.append(frappe._dict({
+            "doctype": "Customer Credit Limit",
+            "company": kompaniya,
+            "credit_limit": flt(doc.custom_limit_summa),
+            "bypass_credit_limit_check": 0,
+        }))
+    doc.credit_limits = []
+    for r in qatorlar:
+        doc.append("credit_limits", {
+            "company": r.company,
+            "credit_limit": flt(r.credit_limit),
+            "bypass_credit_limit_check": r.get("bypass_credit_limit_check") or 0,
+        })
 
 
 def validate_maqsadlar(doc):

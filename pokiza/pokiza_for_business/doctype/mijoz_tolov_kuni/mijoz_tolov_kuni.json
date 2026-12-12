@@ -1,0 +1,28 @@
+{
+ "actions": [],
+ "creation": "2026-12-12 15:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": ["kun", "oy_siljishi", "ulush", "izoh"],
+ "fields": [
+  {"fieldname": "kun", "fieldtype": "Int", "label": "Kun", "reqd": 1, "in_list_view": 1, "columns": 1,
+   "description": "Oyning sanasi: 5, 10, 25. 31 = oy oxirgi kuni"},
+  {"fieldname": "oy_siljishi", "fieldtype": "Select", "label": "Qaysi oyda", "in_list_view": 1, "columns": 2,
+   "options": "Keyingi oy\nShu oy\n2 oydan keyin", "default": "Keyingi oy",
+   "description": "Davr yopilgandan keyin pul qaysi oyda tushadi"},
+  {"fieldname": "ulush", "fieldtype": "Percent", "label": "Ulush (%)", "in_list_view": 1, "columns": 2,
+   "description": "Shu sanaga yopilishi kerak qism. Jami 100% bo'lishi kerak. Bitta qator bo'lsa bo'sh = 100%"},
+  {"fieldname": "izoh", "fieldtype": "Data", "label": "Izoh", "in_list_view": 1, "columns": 5}
+ ],
+ "istable": 1,
+ "modified": "2026-12-12 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Pokiza for business",
+ "name": "Mijoz Tolov Kuni",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "idx",
+ "sort_order": "ASC",
+ "states": []
+}
