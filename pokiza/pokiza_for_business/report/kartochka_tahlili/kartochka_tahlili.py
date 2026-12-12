@@ -3,29 +3,40 @@
 
 """Kartochka Tahlili — Mijoz Kartochkasi bo'yicha to'liq nazorat hisoboti.
 
-To'rt ko'rinish («Кўриниш» filtri, Akt Sverka naqshi):
-  * To'lov intizomi — ASOSIY MAQSAD: mijoz kelishuv qoidalariga amal
-    qilyaptimi. Oyma-oy: M oyda olingan tovar, kelishuv bo'yicha yopilishi
-    kerak qism (tolov_foiz), muddat (M+1 oyning tolov_kuni sanasi), muddat
-    holatiga GL qarz vs ruxsat etilgan qarz, oshgan summa va hukm
-    (bajarildi / buzildi / to'lashi kerak / kelishuv yo'q), limit nazorati.
-    FORMULA RAHBAR HISOBOTI (nazorat C2) BILAN AYNAN BIR XIL:
-    ruxsat = M oy tovari × (100−foiz)/100 + muddatgacha olingan yangi tovar;
-    muddat holatiga GL qarz shundan oshsa — buzildi (1000 so'm bardoshlik).
-  * Mijozlar kesimi — har kartochka bo'yicha hamma narsa: qator statistikasi,
-    marja, davr ichidagi savdo, qamrov (sotilgan-u kartochkada yo'q SKU /
-    kartochkada bor-u sotilmagan SKU), GL qarz va limit, to'lov sharti,
-    «oldingi tovar yopilmagan» (H5), joriy oy maqsadi vs fakt, oxirgi
-    o'zgarish sanasi va «Muammolar» xulosasi;
+Besh ko'rinish («Кўриниш» filtri, Akt Sverka naqshi):
+  * Qarz nazorati — ASOSIY: mijoz bo'yicha BITTA joriy qator — joriy
+    qoldiq, kelishuv bo'yicha ruxsat etilgan qarz, oshgan summa, kechikkan
+    kunlar, muddat kelmagan majburiyat, qarz yoshi, limit, GL farq.
+    Tepadagi kartalar shu qatorlardan hisoblanadi.
+  * To'lov intizomi — xuddi shu raqamlarning oyma-oy izohi: shu oyda
+    olingan tovar, kelishuv bo'yicha yopilishi kerak qism, muddat, FIFO
+    bo'yicha yopilgan va yopilmagan qism, oshgan.
+
+    HISOB MODELI (ikki ko'rinish uchun bitta — `_intizom_shkala`):
+    har mijoz uchun bitta FIFO majburiyat o'qi quriladi —
+    hisob boshidagi qoldiq (muddati: hisob boshi) + har sotuv kuni uchun
+    S_d x foiz/100 (muddati: keyingi oyning tolov_kuni, NAXT da faktura
+    kunining o'zi) + GL bilan farq. To'lovlar eng qadimgi muddatdan
+    boshlab yopiladi. Har so'm shkalada BIR MARTA turganidan oy
+    qatorlarining yig'indisi mijozning umumiy oshgan summasiga teng.
+    (Eski formula oy qatorlarini mustaqil hisoblab, kumulyativ GL qarzni
+    har oyda qayta «oshgan» ga qo'shar — bir xil qarz takror sanalardi.)
+  * Mijozlar kesimi — har kartochka bo'yicha hamma narsa: qator
+    statistikasi, marja, davr ichidagi savdo, qamrov (sotilgan-u
+    kartochkada yo'q SKU / kartochkada bor-u sotilmagan SKU), GL qarz,
+    oshgan va kechikkan kun, limit, to'lov sharti, «oldingi tovar
+    yopilmagan» (H5), joriy oy maqsadi vs fakt, oxirgi o'zgarish sanasi
+    va «Muammolar» xulosasi;
   * Qatorlar kesimi — har SKU qatori: kartochka narxi/marjasi, JORIY davr
     tannarxi bilan farq (eskirganlik), oxirgi sotuv narxi bilan farq,
     Item Price sinxron holati, oxirgi narx o'zgarishi;
   * O'zgarishlar jurnali — Kartochka Ozgarish Jurnali davr bo'yicha.
 
 MANBALAR: kartochka jadvallari, Sales Invoice (davr filtri, faqat sotuv
-guruhlari), GL Entry (qarz — to_date holatiga), Item Price (mijoz kesimi,
-pokiza.api.narx sinxronining nusxasi), Tannarx Davri (davr_map — joriy
-normativ tannarx), Kartochka Ozgarish Jurnali.
+guruhlari), GL Entry (qarz — to_date holatiga; to'lov — SI'dan tashqari
+voucher), Item Price (mijoz kesimi, pokiza.api.narx sinxronining nusxasi),
+Tannarx Davri (davr_map — joriy normativ tannarx), Kartochka Ozgarish
+Jurnali.
 
 ESLATMA: qatordagi `tannarx` kartochkaga yozilgan NUSXA, «Joriy tannarx»
 esa bugungi Tannarx Davridan — farqi «eskirgan tannarx» belgisi. Hisobotlar
@@ -47,18 +58,33 @@ OYLAR = ("Yanvar", "Fevral", "Mart", "Aprel", "May", "Iyun",
          "Iyul", "Avgust", "Sentabr", "Oktabr", "Noyabr", "Dekabr")
 TANNARX_FARQ_CHEGARA = 1  # so'm — bundan katta farq «eskirgan» hisoblanadi
 BARDOSHLIK = 1000  # so'm — nazorat C2 bilan bir xil: shundan kichik farq buzish emas
+PUL = 2  # pul ustunlari shu aniqlikka yaxlitlanadi (294 956 838,016 muammosi)
+
+
+def _p(x):
+    """Pul qiymatini yaxlitlash."""
+    return flt(flt(x), PUL)
+
+
+def _chegara(x):
+    """BARDOSHLIK dan kichik farq nol — tiyin darajasidagi qoldiq
+    «buzildi» deb ko'rinmasin (Suvonov 1 380 so'm, Zieyvuddinov 491 so'm)."""
+    v = flt(x)
+    return 0.0 if abs(v) <= BARDOSHLIK else _p(v)
 
 
 def execute(filters=None):
     filters = frappe._dict(filters or {})
-    korinish = filters.get("korinish") or "To'lov intizomi"
+    korinish = filters.get("korinish") or "Qarz nazorati"
+    if korinish == "To'lov intizomi":
+        return _tolov_intizomi(filters)
     if korinish == "Mijozlar kesimi":
         return _mijozlar_kesimi(filters)
     if korinish == "Qatorlar kesimi":
         return _qatorlar_kesimi(filters)
     if korinish == "O'zgarishlar jurnali":
         return _jurnal_kesimi(filters)
-    return _tolov_intizomi(filters)
+    return _qarz_nazorati(filters)
 
 
 # ---------------------------------------------------------------- manbalar
@@ -92,6 +118,7 @@ def _kartochkalar(filters):
                c.custom_tolov_sharti AS tolov_sharti,
                c.custom_tolov_foiz AS tolov_foiz,
                c.custom_tolov_kuni AS tolov_kuni,
+               c.custom_kartochka_sana AS kartochka_sana,
                c.custom_oldingi_tovar_sharti AS oldingi_tovar_sharti
         FROM `tabCustomer` c
         WHERE %s ORDER BY c.name
@@ -352,127 +379,443 @@ def _oxirgi_faktura(mijozlar, sana):
     )}
 
 
-# --------------------------------------------------- 1. To'lov intizomi
+# --------------------------------------------- FIFO majburiyat shkalasi
+
+UZOQ = getdate("2999-12-31")  # muddati yo'q (kelishuvsiz) majburiyat uchun
+
 
 def _oraliq(kunlik, f, t):
     return sum(v for d, v in (kunlik or {}).items() if f <= d <= t)
 
 
-def _tolov_intizomi(filters):
-    """Oyma-oy: mijoz kelishuvga amal qildimi (formula nazorat C2 bilan bir xil)."""
+def _muddat_sana(sana, kuni):
+    """Kelishuv bo'yicha to'lov muddati. kuni=0 (NAXT) — faktura kunining
+    o'zi (oldin oy oxiriga surilardi, bu naqd shartni yumshatib yuborardi)."""
+    d = getdate(sana)
+    if not kuni:
+        return d
+    return add_days(get_first_day(add_months(d, 1)), int(kuni) - 1)
+
+
+def _kelishuv_bor(k, filters):
+    """Mijozda amal qiladigan to'lov kelishuvi bormi.
+    «faqat_tasdiqlangan» yonganda qoralama kartochka shart sifatida
+    ishlamaydi (hozir 37/37 qoralama, shuning uchun default o'chiq)."""
+    if flt(k.tolov_foiz) <= 0:
+        return False
+    if filters.get("faqat_tasdiqlangan") and k.holat != "Tasdiqlangan":
+        return False
+    return True
+
+
+def _nazorat_kartalari(filters):
+    """Kartochkali mijozlar + («barcha_qarzdorlar» da) GL'da qoldig'i bor
+    kartochkasizlar. Ikkinchisisiz hisobotning «jami qarz» ko'rsatkichi
+    bosh kitob bilan hech qachon tenglashmaydi: _kartochkalar() faqat
+    kartochkasi bor Customer'ni qaytaradi."""
     kartalar = _kartochkalar(filters)
-    mijozlar = [k.mijoz for k in kartalar]
+    for k in kartalar:
+        k.kartochka = 1
+    if not filters.get("barcha_qarzdorlar") or filters.get("holat"):
+        return kartalar
+
+    bor = {k.mijoz for k in kartalar}
+    shart = ["is_cancelled = 0", "party_type = 'Customer'",
+             "posting_date <= %(s)s"]
+    qiymat = {"s": filters.to_date, "b": BARDOSHLIK}
+    if filters.get("mijoz"):
+        shart.append("party = %(m)s")
+        qiymat["m"] = filters.mijoz
+    for p, in frappe.db.sql(
+        """
+        SELECT party FROM `tabGL Entry` WHERE %s
+        GROUP BY party HAVING SUM(debit - credit) > %%(b)s
+        """ % " AND ".join(shart),
+        qiymat,
+    ):
+        if p in bor:
+            continue
+        kartalar.append(frappe._dict({
+            "name": p, "mijoz": p, "kartochka": 0, "holat": None,
+            "hudud": None, "masul": None, "bonus_foiz": 0,
+            "limit_summa": 0, "tolov_sharti": None, "tolov_foiz": 0,
+            "tolov_kuni": 0, "kartochka_sana": None,
+            "oldingi_tovar_sharti": 0,
+        }))
+    kartalar.sort(key=lambda k: k.mijoz)
+    return kartalar
+
+
+def _intizom_shkala(kartalar, filters):
+    """(shkala, qarz_at, T, f0) — har mijoz uchun bitta FIFO majburiyat o'qi.
+
+    MUAMMO (eski formula): oy qatori mustaqil hisoblanardi —
+    `oshgan = GL qarz(kumulyativ) − shu oy ulushi`. Eski kechikkan qarz
+    har keyingi oy qatorida qayta `oshgan` ga tushib, tepadagi «Buzilgan
+    summa» kartasi bir xil qarzni bir necha marta sanardi.
+
+    YECHIM: mijozning har so'm qarzi bitta vaqt o'qiga BIR MARTA qo'yiladi,
+    to'lovlar esa eng qadimgi muddatdan boshlab yopiladi.
+
+    Hisob oynasi: `boshi` = hisob boshi, «shart_sanasidan» da
+    max(hisob boshi, kartochka sanasi) — kelishuv kuchga kirgan kun.
+    Undan oldingi hamma narsa BITTA ochilish qoldig'i (`qoldiq`), muddati
+    oynadagi birinchi to'lov sanasi: shart eski oylarga retroaktiv
+    qo'llanmaydi, lekin kelishuvga kirgan qarz yopilishi kerak.
+
+    Majburiyat tarkibi (har sotuv kuni ikkiga bo'linadi — nazorat C2
+    formulasining umumlashmasi):
+      * `a` — S_d x foiz/100, muddati keyingi oyning tolov_kuni (NAXT da
+        faktura kunining o'zi);
+      * `b` — qolgan (100−foiz)% ulush, muddati undan keyingi muddat.
+        Shu tufayli muddat D holatida talab = «oldingi oylar to'liq +
+        shu oyning foiz% qismi», ya'ni ruxsat etilgan qarz = shu oyning
+        (100−foiz)% qismi + muddatgacha olingan yangi tovar — C2 bilan
+        aynan bir xil. Bu ulush shkalada bo'lmasa, to'lovlar havzasi
+        majburiyatdan katta bo'lib, hamma narsa «yopilgan» ko'rinardi.
+      * `qoldiq` — oynagacha yig'ilgan GL qoldiq (bir marta, takrorsiz);
+      * `gl` — Sales Invoice'siz debet: GL to'lov kunlarining manfiy
+        qoldig'i (qo'lda jurnal, hisobdan chiqarish) va GL bilan
+        (qoldiq + SI − to'lov) farqi. Muddati T+1 — kelishuv buzilishi
+        deb hisoblanmaydi, lekin qarzdan tushib ham qolmaydi;
+      * `shartsiz` — kelishuvi yo'q mijozning qarzi. Muddati yo'q: na
+        «oshgan», na «muddat kelmagan» — alohida ustunda ko'rinadi.
+
+    Natijada qarz to'liq uchga bo'linadi va GL bilan tenglashadi:
+        Joriy qarz = Oshgan + Muddat kelmagan + Kelishuvsiz.
+
+    Qaytarish (`is_return` SI manfiy summa) to'lov emas — majburiyatni
+    kamaytiradi, shuning uchun manfiy summa pul havzasiga qo'shiladi.
+    """
     bugun = getdate(nowdate())
+    T = min(getdate(filters.to_date), bugun)
+    f0 = getdate(filters.get("hisob_boshi")
+                 or get_first_day(getdate(filters.from_date)))
+    if f0 > T:
+        f0 = get_first_day(T)
 
-    f0 = get_first_day(getdate(filters.from_date))
-    oxirgi_oy = get_first_day(getdate(filters.to_date))
-    # eng uzoq muddat: oxirgi oyning keyingi oyi 28-sanasi (tolov_kuni <= 28)
-    t1 = min(bugun, add_days(get_first_day(add_months(oxirgi_oy, 1)), 27))
+    mijozlar = [k.mijoz for k in kartalar]
+    si = _si_kunlik(mijozlar, f0, T)
+    pul = _pul_kunlik(mijozlar, f0, T)
+    qarz_at = _qarz_funksiya(mijozlar, f0, T)
 
-    si = _si_kunlik(mijozlar, f0, t1)
-    pul = _pul_kunlik(mijozlar, f0, t1)
-    qarz_at = _qarz_funksiya(mijozlar, f0, t1)
+    shkala = {}
+    for k in kartalar:
+        kelishuv = _kelishuv_bor(k, filters)
+        kuni = int(k.tolov_kuni or 0)
+        boshi = f0
+        if kelishuv and filters.get("shart_sanasidan") and k.kartochka_sana:
+            boshi = max(f0, getdate(k.kartochka_sana))
 
-    data = []
-    oy = f0
-    while oy <= oxirgi_oy:
-        m_f, m_t = oy, get_last_day(oy)
-        keyingi_f = add_days(m_t, 1)
-        for k in kartalar:
-            o = _oraliq(si.get(k.mijoz), m_f, m_t)
+        kunlar = {d: v for d, v in (si.get(k.mijoz) or {}).items() if d >= boshi}
+        tolovlar = {d: v for d, v in (pul.get(k.mijoz) or {}).items() if d >= boshi}
+        q0 = flt(qarz_at(k.mijoz, add_days(boshi, -1)))
+        qarz = flt(qarz_at(k.mijoz, T))
+        si_jami = sum(kunlar.values())
+        # SI'siz debet (qo'lda jurnal) to'lovni netlab yubormasin — aks holda
+        # butun qarzi jurnaldan bo'lgan mijoz shkaladan tushib qolardi
+        pul_jami = sum(v for v in tolovlar.values() if v > 0)
+        boshqa_debet = sum(-v for v in tolovlar.values() if v < 0)
+        gl_farq = qarz - (q0 + si_jami + boshqa_debet - pul_jami)
 
-            if flt(k.tolov_foiz) > 0:
-                # --- C2 formulasi aynan
-                muddat = add_days(keyingi_f, int(k.tolov_kuni) - 1) if k.tolov_kuni else m_t
-                tekshir = min(muddat, bugun)
-                qarz = qarz_at(k.mijoz, tekshir)
-                if not o and qarz <= 0:
+        oblig, qoshimcha_pul = [], 0.0
+
+        def qosh(sana, oy, muddat, summa, tur):
+            if abs(flt(summa)) > 0.0001:
+                oblig.append({"sana": sana, "oy": oy, "muddat": muddat,
+                              "summa": flt(summa), "tur": tur})
+
+        if not kelishuv:
+            # hukm qilmaymiz: butun qarz «kelishuvsiz» ustunida
+            qosh(None, None, None, qarz, "shartsiz")
+        else:
+            if abs(q0) > BARDOSHLIK:
+                qosh(None, None, _muddat_sana(add_days(boshi, -1), kuni),
+                     q0, "qoldiq")
+            qoshimcha = boshqa_debet + max(gl_farq, 0.0)
+            if qoshimcha > BARDOSHLIK:
+                qosh(None, None, add_days(T, 1), qoshimcha, "gl")
+            if gl_farq < -BARDOSHLIK:
+                qoshimcha_pul = -gl_farq
+            for d in sorted(kunlar):
+                s = flt(kunlar[d])
+                if not s:
                     continue
-                oyna_bor = tekshir >= keyingi_f
-                keyingi = _oraliq(si.get(k.mijoz), keyingi_f, tekshir) if oyna_bor else 0
-                # NAXT (tolov_kuni=0) da to'lov oynasi oyning o'zi
-                tolangan = _oraliq(
-                    pul.get(k.mijoz), keyingi_f if oyna_bor else m_f, tekshir)
-                ruxsat = o * (100 - flt(k.tolov_foiz)) / 100 + keyingi
-                oshgan = max(qarz - ruxsat, 0)
-                kelmagan = bugun < muddat
-                holat = (("to'lashi kerak" if oshgan > BARDOSHLIK else "yaxshi")
-                         if kelmagan else
-                         ("buzildi" if oshgan > BARDOSHLIK else "bajarildi"))
-                yopishi_kerak = o * flt(k.tolov_foiz) / 100
-                shart = k.tolov_sharti or "%g%% / %s-sana" % (
-                    flt(k.tolov_foiz), k.tolov_kuni or 0)
-            else:
-                # kelishuv kiritilmagan mijoz — qarzi/savdosi bo'lsa ko'rsatamiz
-                tekshir = min(m_t, bugun)
-                qarz = qarz_at(k.mijoz, tekshir)
-                if not o and qarz <= BARDOSHLIK:
-                    continue
-                muddat = yopishi_kerak = keyingi = tolangan = ruxsat = oshgan = None
-                holat, shart = "kelishuv yo'q", ""
+                birinchi = s * flt(k.tolov_foiz) / 100
+                qosh(d, get_first_day(d), _muddat_sana(d, kuni), birinchi, "a")
+                qosh(d, get_first_day(d),
+                     _muddat_sana(add_months(d, 1), kuni), s - birinchi, "b")
 
-            limit_oshdi = flt(k.limit_summa) > 0 and qarz > flt(k.limit_summa)
-            if filters.get("faqat_muammoli") and holat in ("bajarildi", "yaxshi") \
-                    and not limit_oshdi:
+        # muddati borlar — muddat tartibida, muddatsizlar navbat oxirida
+        oblig.sort(key=lambda o: (o["muddat"] or UZOQ,
+                                  o["sana"] or (o["muddat"] or UZOQ)))
+        havza = max(pul_jami + qoshimcha_pul, 0.0) if kelishuv else 0.0
+        # Qaytarishlar (manfiy majburiyat) OLDIN havzaga qo'shiladi: muddat
+        # tartibida oxirida qolsa, krediti sarflanmay qarz oshib ketardi
+        for o in oblig:
+            if o["summa"] < 0:
+                havza += -o["summa"]
+                o["tolangan"], o["qoldiq"] = o["summa"], 0.0
+        for o in oblig:
+            if o["summa"] < 0:
                 continue
+            t = min(o["summa"], havza)
+            o["tolangan"], o["qoldiq"] = t, o["summa"] - t
+            havza -= t
 
-            data.append({
-                "mijoz": k.mijoz,
-                "oy": "%s %s" % (OYLAR[oy.month - 1], oy.year),
-                "shart": shart,
-                "olingan": o,
-                "yopishi_kerak": yopishi_kerak,
-                "muddat": muddat,
-                "tolangan": tolangan,
-                "keyingi_tovar": keyingi,
-                "ruxsat_qarz": ruxsat,
-                "qarz": qarz,
-                "oshgan": oshgan,
-                "holat": holat,
-                "limit_summa": flt(k.limit_summa) or None,
-                "limit_holat": _("LIMIT OSHDI") if limit_oshdi else "",
-            })
-        oy = add_months(oy, 1)
+        oshgan = sum(o["qoldiq"] for o in oblig
+                     if o["muddat"] and o["muddat"] <= T)
+        kelmagan = sum(o["qoldiq"] for o in oblig
+                       if o["muddat"] and o["muddat"] > T)
+        shartsiz = sum(o["qoldiq"] for o in oblig if not o["muddat"])
+        kechikkan = [o["muddat"] for o in oblig
+                     if o["muddat"] and o["muddat"] <= T
+                     and o["qoldiq"] > BARDOSHLIK]
+
+        shkala[k.mijoz] = frappe._dict({
+            "oblig": oblig, "kunlar": kunlar, "tolovlar": tolovlar,
+            "boshi": boshi, "q0": q0, "qarz": qarz, "si_jami": si_jami,
+            "pul_jami": pul_jami, "gl_farq": gl_farq,
+            "oshgan": oshgan, "kelmagan": kelmagan, "shartsiz": shartsiz,
+            "avans": havza,
+            "kechikkan_kun": (T - min(kechikkan)).days if kechikkan else None,
+            "qarz_yoshi": _qarz_yoshi(kunlar, q0, pul_jami, boshi, T),
+            "kelishuv": kelishuv,
+        })
+    return shkala, qarz_at, T, f0
+
+
+def _qarz_yoshi(kunlar, q0, pul_jami, f0, T):
+    """Eng qadimgi yopilmagan faktura yoshi (kun) — kelishuvdan qat'i nazar.
+    To'lovlar 100% FIFO bilan eski fakturalarga yopiladi (aging naqshi)."""
+    navbat = ([(f0, q0)] if q0 > BARDOSHLIK else []) + \
+             [(d, flt(kunlar[d])) for d in sorted(kunlar) if flt(kunlar[d]) > 0]
+    havza = max(flt(pul_jami), 0.0)
+    for d, s in navbat:
+        if havza >= s:
+            havza -= s
+            continue
+        return (T - d).days
+    return None
+
+
+def _mijoz_qatorlari(kartalar, shkala):
+    """Mijoz bo'yicha BITTA joriy qator — tepadagi kartalar ham shundan."""
+    qatorlar = []
+    for k in kartalar:
+        sh = shkala.get(k.mijoz)
+        if not sh:
+            continue
+        oshgan = _chegara(sh.oshgan)
+        kelmagan, shartsiz = _chegara(sh.kelmagan), _chegara(sh.shartsiz)
+        if abs(sh.qarz) <= BARDOSHLIK and not oshgan and not kelmagan:
+            continue
+        limit_oshdi = flt(k.limit_summa) > 0 and sh.qarz > flt(k.limit_summa)
+        holat = ("buzildi" if oshgan else
+                 "to'lashi kerak" if kelmagan else
+                 "kelishuv yo'q" if shartsiz else
+                 "bajarildi" if sh.kelishuv else "kelishuv yo'q")
+        qatorlar.append({
+            "mijoz": k.mijoz,
+            "kartochka": (k.holat or _("Holat yo'q")) if k.kartochka
+                         else _("Kartochka yo'q"),
+            "shart": k.tolov_sharti or (
+                "%g%% / %s-sana" % (flt(k.tolov_foiz), k.tolov_kuni or 0)
+                if sh.kelishuv else ""),
+            "qarz": _p(sh.qarz),
+            "ruxsat_qarz": _p(sh.qarz - oshgan),
+            "oshgan": oshgan or None,
+            "kechikkan_kun": sh.kechikkan_kun,
+            "kelmagan": kelmagan or None,
+            "shartsiz": shartsiz or None,
+            "qarz_yoshi": sh.qarz_yoshi,
+            "avans": _chegara(sh.avans) or None,
+            "limit_summa": _p(k.limit_summa) or None,
+            "limit_holat": _("LIMIT OSHDI") if limit_oshdi else "",
+            "gl_farq": _chegara(sh.gl_farq) or None,
+            "holat": holat,
+            "masul": k.masul,
+            "hudud": k.hudud,
+            "_limit_oshdi": limit_oshdi,
+        })
+    return qatorlar
+
+
+def _nazorat_xulosa(qatorlar):
+    """Kartalar MIJOZ kesimidan — oy qatorlari yig'indisidan emas, shuning
+    uchun bir xil qarz qayta sanalmaydi."""
+    def s(maydon, qayerdan=None):
+        return _p(sum(flt(r[maydon]) for r in (qayerdan or qatorlar)))
+
+    buzgan = [r for r in qatorlar if r["holat"] == "buzildi"]
+    shartsiz = [r for r in qatorlar if flt(r["shartsiz"])]
+    limit = [r for r in qatorlar if r["_limit_oshdi"]]
+    return [
+        {"value": s("qarz"), "label": _("Jami qarz (GL)"),
+         "datatype": "Currency"},
+        {"value": len(qatorlar), "label": _("Qarzdor mijoz"), "datatype": "Int"},
+        {"value": len(buzgan), "label": _("Buzgan mijoz"), "datatype": "Int",
+         "indicator": "Red" if buzgan else "Green"},
+        {"value": s("oshgan"), "label": _("Oshgan (muddati o'tgan)"),
+         "datatype": "Currency", "indicator": "Red" if buzgan else "Green"},
+        {"value": s("kelmagan"), "label": _("Majburiyat (muddat kelmagan)"),
+         "datatype": "Currency", "indicator": "Orange"},
+        {"value": s("shartsiz"),
+         "label": _("Kelishuvsiz qarz ({0} mijoz)").format(len(shartsiz)),
+         "datatype": "Currency", "indicator": "Orange" if shartsiz else "Green"},
+        {"value": len(limit), "label": _("Limit oshgan mijoz"), "datatype": "Int",
+         "indicator": "Red" if limit else "Green"},
+    ]
+
+
+# ---------------------------------------------------- 1. Qarz nazorati
+
+def _qarz_nazorati(filters):
+    """Mijoz bo'yicha bitta joriy qator: qoldiq, ruxsat etilgan qarz,
+    oshgan summa, kechikkan kun. Takror sanash yo'q."""
+    kartalar = _nazorat_kartalari(filters)
+    shkala, _qarz_at, _T, _f0 = _intizom_shkala(kartalar, filters)
+    barcha = _mijoz_qatorlari(kartalar, shkala)
+    xulosa = _nazorat_xulosa(barcha)
+
+    data = barcha
+    if filters.get("faqat_muammoli"):
+        data = [r for r in barcha
+                if r["holat"] != "bajarildi" or r["_limit_oshdi"]]
+    data.sort(key=lambda r: (-flt(r["oshgan"]), -flt(r["qarz"])))
 
     columns = [
         {"fieldname": "mijoz", "label": _("Mijoz"), "fieldtype": "Link", "options": "Customer", "width": 200},
-        {"fieldname": "oy", "label": _("Oy (tovar olingan)"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "kartochka", "label": _("Kartochka"), "fieldtype": "Data", "width": 110},
         {"fieldname": "shart", "label": _("Kelishuv"), "fieldtype": "Data", "width": 110},
-        {"fieldname": "olingan", "label": _("Olingan tovar"), "fieldtype": "Currency", "width": 125},
-        {"fieldname": "yopishi_kerak", "label": _("Yopilishi kerak"), "fieldtype": "Currency", "width": 125},
-        {"fieldname": "muddat", "label": _("Muddat"), "fieldtype": "Date", "width": 95},
-        {"fieldname": "tolangan", "label": _("To'langan (oynada)"), "fieldtype": "Currency", "width": 130},
-        {"fieldname": "keyingi_tovar", "label": _("Yangi tovar (muddatgacha)"), "fieldtype": "Currency", "width": 150},
-        {"fieldname": "ruxsat_qarz", "label": _("Ruxsat qarz"), "fieldtype": "Currency", "width": 120},
-        {"fieldname": "qarz", "label": _("Qarz (muddatda)"), "fieldtype": "Currency", "width": 125},
-        {"fieldname": "oshgan", "label": _("Oshgan"), "fieldtype": "Currency", "width": 120},
-        {"fieldname": "holat", "label": _("Holat"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "qarz", "label": _("Joriy qarz"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "ruxsat_qarz", "label": _("Ruxsat etilgan qarz"), "fieldtype": "Currency", "width": 140},
+        {"fieldname": "oshgan", "label": _("Oshgan (muddati o'tgan)"), "fieldtype": "Currency", "width": 150},
+        {"fieldname": "kechikkan_kun", "label": _("Kechikkan kun"), "fieldtype": "Int", "width": 100},
+        {"fieldname": "kelmagan", "label": _("Muddat kelmagan"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "shartsiz", "label": _("Kelishuvsiz qarz"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "qarz_yoshi", "label": _("Qarz yoshi (kun)"), "fieldtype": "Int", "width": 110},
+        {"fieldname": "avans", "label": _("Ortiqcha to'lov"), "fieldtype": "Currency", "width": 120},
         {"fieldname": "limit_summa", "label": _("Limit"), "fieldtype": "Currency", "width": 110},
         {"fieldname": "limit_holat", "label": _("Limit nazorati"), "fieldtype": "Data", "width": 100},
-    ]
-
-    buzgan = [r for r in data if r["holat"] == "buzildi"]
-    kutilmoqda = [r for r in data if r["holat"] == "to'lashi kerak"]
-    shartsiz = {r["mijoz"] for r in data if r["holat"] == "kelishuv yo'q"}
-    xulosa = [
-        {"value": len({r["mijoz"] for r in buzgan}), "label": _("Buzgan mijoz"),
-         "datatype": "Int", "indicator": "Red" if buzgan else "Green"},
-        {"value": len(buzgan), "label": _("Buzilgan oy"), "datatype": "Int",
-         "indicator": "Red" if buzgan else "Green"},
-        {"value": sum(r["oshgan"] for r in buzgan), "label": _("Buzilgan summa"),
-         "datatype": "Currency", "indicator": "Red" if buzgan else "Green"},
-        {"value": sum(r["oshgan"] for r in kutilmoqda), "label": _("To'lashi kerak (muddat kelmagan)"),
-         "datatype": "Currency", "indicator": "Orange" if kutilmoqda else "Green"},
-        {"value": len(shartsiz), "label": _("Kelishuvsiz qarzdor"),
-         "datatype": "Int", "indicator": "Orange" if shartsiz else "Green"},
-        {"value": sum(1 for r in data if r["limit_holat"]), "label": _("Limit oshgan oy"),
-         "datatype": "Int",
-         "indicator": "Red" if any(r["limit_holat"] for r in data) else "Green"},
+        {"fieldname": "gl_farq", "label": _("GL farq (SI'siz yozuv)"), "fieldtype": "Currency", "width": 140},
+        {"fieldname": "holat", "label": _("Holat"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "masul", "label": _("Mas'ul"), "fieldtype": "Data", "width": 100},
+        {"fieldname": "hudud", "label": _("Hudud"), "fieldtype": "Data", "width": 90},
     ]
     return columns, data, None, None, xulosa
 
 
-# ---------------------------------------------------- 2. Mijozlar kesimi
+# --------------------------------------------------- 2. To'lov intizomi
+
+def _tolov_intizomi(filters):
+    """Oyma-oy izoh: shu oyda olingan tovar majburiyati qanchasi yopilgan.
+
+    FIFO shkalasidan oziqlanadi — «Oshgan» ustuni endi shu oy
+    majburiyatidan yopilmagan qismi, shuning uchun ustun yig'indisi
+    tepadagi karta bilan tenglashadi (eski kodda har oy qatori kumulyativ
+    GL qarzni qayta sanardi). Hisob boshidan `from_date` gacha bo'lgan
+    hamma narsa bitta «Oldingi davr» qatorida — eski qarz bir marta."""
+    kartalar = _nazorat_kartalari(filters)
+    shkala, qarz_at, T, f0 = _intizom_shkala(kartalar, filters)
+    xulosa = _nazorat_xulosa(_mijoz_qatorlari(kartalar, shkala))
+
+    f_oy = get_first_day(getdate(filters.from_date))
+    oxirgi_oy = get_first_day(getdate(filters.to_date))
+    data = []
+
+    for k in kartalar:
+        sh = shkala.get(k.mijoz)
+        if not sh or (abs(sh.qarz) <= BARDOSHLIK and not sh.si_jami):
+            continue
+        shart = k.tolov_sharti or (
+            "%g%% / %s-sana" % (flt(k.tolov_foiz), k.tolov_kuni or 0)
+            if sh.kelishuv else "")
+        limit_oshdi = flt(k.limit_summa) > 0 and sh.qarz > flt(k.limit_summa)
+
+        guruh = {}
+        for o in sh.oblig:
+            kalit = o["oy"] if (o["oy"] and o["oy"] >= f_oy) else "oldingi"
+            guruh.setdefault(kalit, []).append(o)
+
+        def qator(kalit, oy_matn, olingan, muddat_zaxira):
+            obs = guruh.get(kalit, [])
+            if not obs and abs(olingan) <= BARDOSHLIK:
+                return None
+            oshgan = _chegara(sum(o["qoldiq"] for o in obs
+                                  if o["muddat"] and o["muddat"] <= T))
+            kelmagan = _chegara(sum(o["qoldiq"] for o in obs
+                                    if o["muddat"] and o["muddat"] > T))
+            shartsiz = _chegara(sum(o["qoldiq"] for o in obs if not o["muddat"]))
+            muddatlar = [o["muddat"] for o in obs
+                         if o["muddat"] and o["tur"] in ("a", "qoldiq")]
+            muddat = max(muddatlar) if muddatlar else muddat_zaxira
+            holat = ("buzildi" if oshgan else
+                     "to'lashi kerak" if kelmagan else
+                     "kelishuv yo'q" if shartsiz else
+                     "bajarildi" if obs else "kelishuv yo'q")
+            if filters.get("faqat_muammoli") and holat == "bajarildi" \
+                    and not limit_oshdi:
+                return None
+            birinchi = [o for o in obs if o["tur"] in ("a", "qoldiq", "gl")]
+            qolgan = [o for o in obs if o["tur"] == "b"]
+            return {
+                "mijoz": k.mijoz,
+                "oy": oy_matn,
+                "shart": shart,
+                "olingan": _p(olingan),
+                "yopishi_kerak": _p(sum(o["summa"] for o in birinchi)) or None,
+                "muddat": muddat,
+                "qolgan_qism": _p(sum(o["summa"] for o in qolgan)) or None,
+                "tolangan": _p(sum(o["tolangan"] for o in obs)) if obs else None,
+                "oshgan": oshgan or None,
+                "kelmagan": kelmagan or None,
+                "shartsiz": shartsiz or None,
+                "qarz_umumiy": _p(qarz_at(k.mijoz, min(muddat, T))) if muddat else None,
+                "holat": holat,
+                "limit_summa": _p(k.limit_summa) or None,
+                "limit_holat": _("LIMIT OSHDI") if limit_oshdi else "",
+            }
+
+        if f0 < f_oy or guruh.get("oldingi"):
+            # ochilish qoldig'i kelishuv kuchga kirgan kun holatiga
+            kesim = max(f_oy, sh.boshi)
+            r = qator("oldingi", _("Oldingi davr ({0} gacha)").format(kesim),
+                      _oraliq(sh.kunlar, f0, add_days(f_oy, -1)), f0)
+            if r:
+                data.append(r)
+
+        oy = f_oy
+        while oy <= oxirgi_oy:
+            m_t = get_last_day(oy)
+            r = qator(oy, "%s %s" % (OYLAR[oy.month - 1], oy.year),
+                      _oraliq(sh.kunlar, oy, m_t),
+                      _muddat_sana(m_t, k.tolov_kuni) if sh.kelishuv else None)
+            if r:
+                data.append(r)
+            oy = add_months(oy, 1)
+
+    columns = [
+        {"fieldname": "mijoz", "label": _("Mijoz"), "fieldtype": "Link", "options": "Customer", "width": 200},
+        {"fieldname": "oy", "label": _("Oy (tovar olingan)"), "fieldtype": "Data", "width": 150},
+        {"fieldname": "shart", "label": _("Kelishuv"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "olingan", "label": _("Olingan tovar"), "fieldtype": "Currency", "width": 125},
+        {"fieldname": "yopishi_kerak", "label": _("Yopilishi kerak"), "fieldtype": "Currency", "width": 125},
+        {"fieldname": "muddat", "label": _("Muddat"), "fieldtype": "Date", "width": 95},
+        {"fieldname": "qolgan_qism", "label": _("Qolgan qism (keyingi muddat)"), "fieldtype": "Currency", "width": 165},
+        {"fieldname": "tolangan", "label": _("Yopilgan (FIFO)"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "oshgan", "label": _("Oshgan (muddati o'tgan)"), "fieldtype": "Currency", "width": 150},
+        {"fieldname": "kelmagan", "label": _("Muddat kelmagan"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "shartsiz", "label": _("Kelishuvsiz qoldiq"), "fieldtype": "Currency", "width": 135},
+        {"fieldname": "qarz_umumiy", "label": _("Umumiy qarz (muddat holatiga)"), "fieldtype": "Currency", "width": 170},
+        {"fieldname": "holat", "label": _("Holat"), "fieldtype": "Data", "width": 110},
+        {"fieldname": "limit_summa", "label": _("Limit"), "fieldtype": "Currency", "width": 110},
+        {"fieldname": "limit_holat", "label": _("Limit nazorati"), "fieldtype": "Data", "width": 100},
+    ]
+    return columns, data, None, None, xulosa
+
+
+# ---------------------------------------------------- 3. Mijozlar kesimi
 
 def _mijozlar_kesimi(filters):
     from pokiza.api.tannarx import davr_map
@@ -491,6 +834,11 @@ def _mijozlar_kesimi(filters):
     # H5: «keyingi tovardan oldin oldingisini yopadi» belgilanganlar uchun
     fakturalar = _oxirgi_faktura(
         [k.mijoz for k in kartalar if k.oldingi_tovar_sharti], filters.to_date)
+    for k in kartalar:
+        k.kartochka = 1
+    # «Qarz nazorati» bilan bir xil FIFO shkalasi — raqamlar ikki
+    # ko'rinishda ayni bo'lishi uchun formula faqat bitta joyda turadi
+    shkala, _qarz_at, _T, _f0 = _intizom_shkala(kartalar, filters)
 
     data = []
     for k in kartalar:
@@ -517,6 +865,9 @@ def _mijozlar_kesimi(filters):
         f_kg, f_summa = oy_fakt.get(k.mijoz, (0, 0))
         q_qoldiq = flt(qarz.get(k.mijoz))
         limit_oshdi = flt(k.limit_summa) > 0 and q_qoldiq > flt(k.limit_summa)
+        sh = shkala.get(k.mijoz) or frappe._dict(
+            {"oshgan": 0, "kechikkan_kun": None})
+        oshgan = _chegara(sh.oshgan)
 
         # H5 sharti: qarz oxirgi fakturadan katta = oldingi tovar yopilmagan
         oldingi_yopilmagan = None
@@ -539,6 +890,9 @@ def _mijozlar_kesimi(filters):
                 len(sotilgan_sku - aktiv_sku)))
         if limit_oshdi:
             muammolar.append(_("limit oshdi"))
+        if oshgan:
+            muammolar.append(_("kelishuvdan {0} kun oshgan").format(
+                sh.kechikkan_kun or 0))
         if oldingi_yopilmagan:
             muammolar.append(_("oldingi tovar yopilmagan"))
         if not aktiv:
@@ -561,19 +915,21 @@ def _mijozlar_kesimi(filters):
             "narxsiz_soni": narxsiz,
             "normasiz_soni": normasiz,
             "eskirgan_tannarx": eskirgan,
-            "savdo_kg": savdo_kg,
-            "savdo_summa": savdo_summa,
+            "savdo_kg": flt(savdo_kg, 1),
+            "savdo_summa": _p(savdo_summa),
             "kartochkasiz_sotuv": len(sotilgan_sku - aktiv_sku),
             "sotilmagan_aktiv": len(aktiv_sku - sotilgan_sku),
-            "qarz": q_qoldiq,
-            "limit_summa": flt(k.limit_summa) or None,
+            "qarz": _p(q_qoldiq),
+            "oshgan": oshgan or None,
+            "kechikkan_kun": sh.kechikkan_kun,
+            "limit_summa": _p(k.limit_summa) or None,
             "shart": k.tolov_sharti or (
                 "%g%% / %s-sana" % (flt(k.tolov_foiz), k.tolov_kuni or 0)
                 if flt(k.tolov_foiz) else ""),
             "oldingi_tovar": _("Ha") if k.oldingi_tovar_sharti else "",
-            "oldingi_yopilmagan": oldingi_yopilmagan,
-            "maqsad_summa": m_summa or None,
-            "oy_fakt_summa": f_summa or None,
+            "oldingi_yopilmagan": _p(oldingi_yopilmagan) if oldingi_yopilmagan is not None else None,
+            "maqsad_summa": _p(m_summa) or None,
+            "oy_fakt_summa": _p(f_summa) or None,
             "maqsad_bajarilish": (f_summa / m_summa * 100) if m_summa else None,
             "oxirgi_ozgarish": jurnal_umumiy.get(k.mijoz),
             "muammolar": ", ".join(muammolar),
@@ -598,6 +954,8 @@ def _mijozlar_kesimi(filters):
         {"fieldname": "kartochkasiz_sotuv", "label": _("Kartochkasiz sotuv"), "fieldtype": "Int", "width": 120},
         {"fieldname": "sotilmagan_aktiv", "label": _("Sotilmagan Aktiv"), "fieldtype": "Int", "width": 110},
         {"fieldname": "qarz", "label": _("GL qarz"), "fieldtype": "Currency", "width": 130},
+        {"fieldname": "oshgan", "label": _("Oshgan (kechikkan)"), "fieldtype": "Currency", "width": 140},
+        {"fieldname": "kechikkan_kun", "label": _("Kechikkan kun"), "fieldtype": "Int", "width": 100},
         {"fieldname": "limit_summa", "label": _("Limit"), "fieldtype": "Currency", "width": 110},
         {"fieldname": "shart", "label": _("To'lov sharti"), "fieldtype": "Data", "width": 110},
         {"fieldname": "oldingi_tovar", "label": _("Oldingisini yopadi"), "fieldtype": "Data", "width": 110},
@@ -616,13 +974,15 @@ def _mijozlar_kesimi(filters):
          "indicator": "Red" if any(r["zarar_soni"] for r in data) else "Green"},
         {"value": sum(1 for r in data if r["muammolar"]), "label": _("Muammoli kartochka"), "datatype": "Int",
          "indicator": "Orange" if any(r["muammolar"] for r in data) else "Green"},
-        {"value": sum(r["savdo_summa"] for r in data), "label": _("Savdo (davr)"), "datatype": "Currency"},
-        {"value": sum(r["qarz"] for r in data), "label": _("GL qarz (jami)"), "datatype": "Currency"},
+        {"value": _p(sum(r["savdo_summa"] for r in data)), "label": _("Savdo (davr)"), "datatype": "Currency"},
+        {"value": _p(sum(r["qarz"] for r in data)), "label": _("GL qarz (jami)"), "datatype": "Currency"},
+        {"value": _p(sum(flt(r["oshgan"]) for r in data)), "label": _("Oshgan (kechikkan)"), "datatype": "Currency",
+         "indicator": "Red" if any(r["oshgan"] for r in data) else "Green"},
     ]
     return columns, data, None, None, xulosa
 
 
-# ---------------------------------------------------- 2. Qatorlar kesimi
+# ---------------------------------------------------- 4. Qatorlar kesimi
 
 def _qatorlar_kesimi(filters):
     from pokiza.api.tannarx import davr_map
@@ -730,7 +1090,7 @@ def _qatorlar_kesimi(filters):
     return columns, data
 
 
-# ------------------------------------------------ 3. O'zgarishlar jurnali
+# ------------------------------------------------ 5. O'zgarishlar jurnali
 
 def _jurnal_kesimi(filters):
     shart, qiymat = ["1=1"], {}
