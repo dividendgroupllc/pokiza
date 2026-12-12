@@ -50,3 +50,5 @@ pokiza.patches.v0_0.drop_mijoz_kartochkasi
 pokiza.patches.v0_0.oxirgi_xarid_maydoni
 pokiza.patches.v0_0.sotuv_qoldiq_ustuni
 pokiza.patches.v0_0.add_tolov_taqvimi_fields
+pokiza.patches.v0_0.add_sotuv_taqiq_fields
+pokiza.patches.v0_0.add_kelishuv_tarixi

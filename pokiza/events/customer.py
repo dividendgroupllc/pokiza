@@ -43,6 +43,7 @@ KARTA_SARLAVHA = (
     # to'lov taqvimi kelishuvi (2026-12-12)
     "custom_qoldiq_turi", "custom_qoladigan_foiz", "custom_davr_turi",
     "custom_davr_boshi_kuni", "custom_ish_kuniga_surish", "custom_kredit_blok",
+    "custom_taqiq_sabab",
 )
 
 
@@ -84,7 +85,6 @@ def validate(doc, method=None):
     validate_maqsadlar(doc)
     validate_guruhlar(doc)
     validate_takror(doc)
-    kredit_limitni_sinxronla(doc)
     tartibga_keltir(doc)
     hisobla(doc)
     jurnalga_yoz(doc)
@@ -169,46 +169,6 @@ def validate_taqvim_kelishuvi(doc):
     if abs(jami - 100.0) > 0.01:
         frappe.throw(_("To'lov kunlaridagi ulushlar yig'indisi 100 % bo'lishi "
                        "kerak (hozir {0} %)").format(flt(jami, 2)))
-
-
-def kredit_limitni_sinxronla(doc):
-    """«Qoldiq limiti» -> ERPNext'ning o'z kredit limiti (2026-12-12).
-
-    Nega native jadval: ERPNext'da `check_credit_limit()` allaqachon bor —
-    u Sales Order/Sales Invoice saqlanganda ishga tushadi, oshgan bo'lsa
-    bloklaydi va faqat «Credit Controller» roli (Accounts Settings) ochadi.
-    Parallel ogohlantirish yozishdan ko'ra shu mexanizmga ulanish to'g'ri:
-    bitta haqiqat, standart xabar, standart chetlab o'tish yo'li.
-
-    FAQAT biz boshqargan qatorga tegamiz: «Limitdan oshsa bloklasin»
-    o'chirilsa yoki tur «Foiz» bo'lsa qator o'chiriladi, qo'lda kiritilgan
-    boshqa kompaniyalar qatori saqlanadi.
-    """
-    kompaniya = (frappe.defaults.get_user_default("Company")
-                 or frappe.db.get_single_value("Global Defaults", "default_company"))
-    if not kompaniya:
-        return
-
-    yoqilgan = (doc.get("custom_kredit_blok")
-                and doc.get("custom_qoldiq_turi") == "Limit"
-                and flt(doc.custom_limit_summa) > 0)
-
-    qatorlar = [r for r in (doc.get("credit_limits") or [])
-                if r.company != kompaniya]
-    if yoqilgan:
-        qatorlar.append(frappe._dict({
-            "doctype": "Customer Credit Limit",
-            "company": kompaniya,
-            "credit_limit": flt(doc.custom_limit_summa),
-            "bypass_credit_limit_check": 0,
-        }))
-    doc.credit_limits = []
-    for r in qatorlar:
-        doc.append("credit_limits", {
-            "company": r.company,
-            "credit_limit": flt(r.credit_limit),
-            "bypass_credit_limit_check": r.get("bypass_credit_limit_check") or 0,
-        })
 
 
 def validate_maqsadlar(doc):

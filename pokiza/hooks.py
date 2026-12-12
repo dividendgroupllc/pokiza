@@ -53,7 +53,7 @@ doctype_js = {
 	# mijoz_kartochka.js — Customer ichidagi «Kartochka» tabi (2026-12-04:
 	# Mijoz Kartochkasi doctype'i Customer'ga ko'chirildi)
 	"Customer": ["public/js/mijoz_hisobot.js", "public/js/kontragent_balans.js",
-		"public/js/mijoz_kartochka.js"],
+		"public/js/mijoz_kartochka.js", "public/js/tolov_kelishuvi.js"],
 	"Supplier": "public/js/kontragent_balans.js",
 	"Payment Entry": "public/js/payment_entry.js",
 	"Purchase Invoice": "public/js/purchase_invoice.js",
@@ -209,7 +209,11 @@ doc_events = {
 		"on_cancel": "pokiza.nazorat.events.je_on_cancel",
 	},
 	"Sales Order": {
-		"validate": "pokiza.api.navbat.so_validate",
+		"validate": [
+			"pokiza.api.navbat.so_validate",
+			# to'lov kelishuvi chegarasi: ogohlantirish yoki (ptichka bo'lsa) taqiq
+			"pokiza.events.tolov_nazorat.sales_order",
+		],
 		"before_submit": "pokiza.api.navbat.so_before_submit",
 		"on_submit": [
 			"pokiza.events.sales_order.on_submit",
@@ -232,6 +236,7 @@ doc_events = {
 			"pokiza.events.sales_invoice.before_validate",
 			"pokiza.events.vaqt.sales_invoice",
 		],
+		"validate": "pokiza.events.tolov_nazorat.sales_invoice",
 		"before_submit": "pokiza.events.sales_invoice.before_submit",
 		"on_submit": [
 			"pokiza.api.navbat.si_on_submit",

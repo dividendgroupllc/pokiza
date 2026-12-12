@@ -206,6 +206,38 @@ def kartalar(filters):
     return royxat
 
 
+def kelishuvni_qolla(karta, sana):
+    """Kartani O'SHA SANADA amalda bo'lgan kelishuv bilan almashtiradi.
+
+    «Qaysidir sanagacha bir qoida, qaysidir sanadan boshqa qoida» (egasi,
+    2026-12-12): shartlar vaqti-vaqti bilan qayta kelishiladi, lekin
+    o'tgan davr ESKI qoida bilan qolishi kerak. Shuning uchun har davr
+    uchun o'sha davr yopilgan kundagi kelishuv olinadi.
+
+    Kelishuv zanjiri yo'q mijozda karta o'z holicha qoladi (eski tartib).
+    """
+    from pokiza.pokiza_for_business.doctype.mijoz_tolov_kelishuvi\
+        .mijoz_tolov_kelishuvi import amaldagi
+
+    k = amaldagi(karta.mijoz, sana)
+    if not k:
+        return karta
+    yangi = karta.copy()
+    yangi.update({
+        "kelishuv": k["name"],
+        "qoldiq_turi": k["qoldiq_turi"],
+        "qoladigan_foiz": k["qoladigan_foiz"],
+        "qoldiq_limiti": k["qoldiq_limiti"],
+        "davr_turi": k["davr_turi"],
+        "davr_boshi_kuni": k["davr_boshi_kuni"],
+        "ish_kuniga_surish": k["ish_kuniga_surish"],
+        "tolov_kunlari": [frappe._dict(r) for r in k["tolov_kunlari"]],
+    })
+    if k["qoldiq_turi"] == "Foiz":
+        yangi["tolov_foiz"] = 100.0 - k["qoladigan_foiz"]
+    return yangi
+
+
 def _bonus_vouchers(mijozlar, f, t):
     """Davr ichidagi avto bonus Journal Entry'lari: {mijoz: summa} va
     ularning voucher_no to'plami (tushumdan chiqarib tashlash uchun)."""
@@ -350,6 +382,13 @@ def hisobla(filters):
     if not karta_royxati:
         return [], hafta_royxati
     mijozlar = [k.mijoz for k in karta_royxati]
+
+    # Har davr O'SHA DAVRDA amalda bo'lgan kelishuv bilan hisoblanadi.
+    # Davr oxiri doim reja oyi boshlangunga qadar bo'lgani uchun (davr
+    # yopilmasa reja ham tuzilmaydi) kelishuv reja oyidan bir kun oldingi
+    # holatga olinadi — aylanma bog'liqlik yo'q.
+    kelishuv_sanasi = add_days(reja_oyi, -1)
+    karta_royxati = [kelishuvni_qolla(k, kelishuv_sanasi) for k in karta_royxati]
 
     # eng erta davr boshi — bitta GL oynasi hammaga yetsin
     oraliqlar = {k.mijoz: davr_oraligi(k, reja_oyi) for k in karta_royxati}
@@ -497,6 +536,33 @@ def oylik_rejalarni_yarat(reja_oyi=None, qayta=False):
     frappe.db.commit()
     return {"yaratildi": yaratildi, "yangilandi": yangilandi,
             "reja_oyi": str(reja_oyi)}
+
+
+@frappe.whitelist()
+def reja_qiymatlari(mijoz, reja_oyi):
+    """Qo'lda tuzilayotgan rejaning SARLAVHA raqamlari.
+
+    «Bo'lib to'lash» oqimi (egasi, 2026-12-12): tovar qarzga beriladi va
+    sotuvchi dasturga «shu sanagacha buncha, u sanagacha buncha» deb
+    kiritadi. Summalarni odam yozadi, lekin davr/qarz/savdo/bonus va
+    yopish rejasi qo'lda hisoblanmaydi — shu funksiya to'ldiradi.
+    """
+    qatorlar, _hafta = hisobla({"mijoz": mijoz, "reja_oyi": reja_oyi,
+                                "gorizont": 13})
+    if not qatorlar:
+        frappe.throw(frappe._("{0} da to'lov kelishuvi yo'q — avval "
+                              "kartadagi «Qoldiq turi» ni to'ldiring")
+                     .format(mijoz))
+    q = qatorlar[0]
+    return {
+        "davr_boshi": str(q.davr_boshi), "davr_oxiri": str(q.davr_oxiri),
+        "boshlangich_qarz": q.boshlangich_qarz, "davr_savdosi": q.davr_savdosi,
+        "bonus": q.bonus, "qoldiq_turi": q.qoldiq_turi,
+        "qolishi_mumkin": q.qolishi_mumkin, "yopish_rejasi": q.yopish_rejasi,
+        "tushgan_jami": q.bergan, "yana_berishi_kerak": q.yana,
+        "taklif": [{"kelishilgan_sana": str(r["sana"]), "ulush": r["ulush"],
+                    "reja_summa": r["reja"]} for r in q.reja],
+    }
 
 
 def rejani_yangila(doc):
