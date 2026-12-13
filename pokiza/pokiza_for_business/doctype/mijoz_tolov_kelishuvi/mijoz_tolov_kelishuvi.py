@@ -52,6 +52,8 @@ class MijozTolovKelishuvi(Document):
 	# ------------------------------------------------------------- tekshiruv
 
 	def _shartlarni_tekshir(self):
+		self._matn_ziddiyati()
+
 		if self.qoldiq_turi == "Foiz":
 			if not 0 <= flt(self.qoladigan_foiz) <= 100:
 				frappe.throw(_("Qoladigan foiz 0 dan 100 % gacha bo'lishi kerak"))
@@ -70,6 +72,30 @@ class MijozTolovKelishuvi(Document):
 
 		if flt(self.bonus_foiz) < 0:
 			frappe.throw(_("Bonus foizi manfiy bo'lishi mumkin emas"))
+
+	def _matn_ziddiyati(self):
+		"""Shart matni va raqamli foiz mos kelmasa — OGOHLANTIRISH.
+
+		2026-12-13: Jizzakh kartochkasida matn «50/50 7-SANA» bo'lsa-da
+		raqam 70 turgan edi — kelishuv qayta kelishilganda matn
+		yangilangan, raqam esa unutilgan. Hisobot raqamdan yuradi,
+		shuning uchun qarz noto'g'ri chiqqan. Saqlash to'xtatilmaydi
+		(matnda «NAXT», «7-SANA» kabi erkin yozuvlar ham bo'ladi), lekin
+		ziddiyat ko'zga tashlanadi.
+		"""
+		if self.qoldiq_turi != "Foiz":
+			return
+		matndagi = _matn_foizi(self.tolov_sharti)
+		if matndagi is None or abs(matndagi - flt(self.qoladigan_foiz)) < 0.01:
+			return
+		frappe.msgprint(
+			_("Shart matni «{0}» <b>{1}%</b> qolishini bildiradi, raqamli "
+			  "maydonda esa <b>{2}%</b> turibdi. Hisobot RAQAMDAN yuradi — "
+			  "qaysi biri to'g'ri ekanini kelishuvdan aniqlab, ikkalasini "
+			  "moslang.").format(
+				frappe.utils.escape_html(self.tolov_sharti),
+				matndagi, flt(self.qoladigan_foiz)),
+			title=_("Shart matni raqamga mos emas"), indicator="orange")
 
 	def _kunlarni_tekshir(self):
 		qatorlar = self.get("tolov_kunlari") or []
@@ -101,6 +127,15 @@ class MijozTolovKelishuvi(Document):
 			frappe.throw(_("{0} uchun {1} sanasida kelishuv allaqachon bor: {2}").format(
 				self.mijoz, frappe.utils.formatdate(self.amal_boshlanishi),
 				frappe.utils.get_link_to_form("Mijoz Tolov Kelishuvi", takror)))
+
+
+def _matn_foizi(matn):
+	"""«50/50 7-SANA» -> 50 (qoladigan ulush). Foiz topilmasa None."""
+	m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})", matn or "")
+	if not m:
+		return None
+	yopiladigan, qoladigan = int(m.group(1)), int(m.group(2))
+	return qoladigan if yopiladigan + qoladigan == 100 else None
 
 
 def _kod(mijoz):
@@ -156,6 +191,7 @@ def amaldagi(mijoz, sana=None):
 		"ish_kuniga_surish": doc.ish_kuniga_surish,
 		"sotuv_taqiq": doc.sotuv_taqiq,
 		"taqiq_sabab": doc.taqiq_sabab,
+		"tolov_sharti": doc.tolov_sharti,
 		"tolov_kunlari": [
 			{"kun": r.kun, "oy_siljishi": r.oy_siljishi, "ulush": flt(r.ulush)}
 			for r in (doc.tolov_kunlari or [])
@@ -185,6 +221,8 @@ def kartaga_kochir(mijoz):
 		"custom_kredit_blok": k["sotuv_taqiq"],
 		"custom_taqiq_sabab": k["taqiq_sabab"],
 	}
+	if k.get("tolov_sharti"):
+		qiymat["custom_tolov_sharti"] = k["tolov_sharti"]
 	if k["qoldiq_turi"] == "Foiz":
 		qiymat["custom_tolov_foiz"] = 100.0 - k["qoladigan_foiz"]
 	if k["bonus_foiz"]:

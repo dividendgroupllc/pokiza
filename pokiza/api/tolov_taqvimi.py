@@ -203,7 +203,52 @@ def kartalar(filters):
         kunlar[r.parent].append(r)
     for r in royxat:
         r.tolov_kunlari = kunlar.get(r.mijoz) or []
+    if filters.get("barcha_qarzdorlar"):
+        royxat += _kelishuvsiz_qarzdorlar(filters, {r.mijoz for r in royxat})
+        royxat.sort(key=lambda r: r.mijoz)
     return royxat
+
+
+def _kelishuvsiz_qarzdorlar(filters, bor):
+    """Kelishuvi yo'q, lekin GL'da qarzi bor mijozlar (Kartochka Tahlili
+    naqshi). Ularsiz hisobotning «jami» ko'rsatkichi bosh kitob bilan
+    hech qachon tenglashmaydi — qarz bor, lekin hisobotda ko'rinmaydi.
+
+    Bunday mijozda kelishuv bo'lmagani uchun «qolishi mumkin» ham,
+    kelishilgan sana ham yo'q: butun qarz «Sanasiz qism» ustuniga
+    tushadi va nazorat «Kelishuv yo'q» deydi.
+    """
+    shart = ["gle.is_cancelled = 0", "gle.party_type = 'Customer'"]
+    qiymat = {"b": BARDOSHLIK}
+    if filters.get("mijoz"):
+        shart.append("gle.party = %(mijoz)s")
+        qiymat["mijoz"] = filters.get("mijoz")
+    satrlar = frappe.db.sql(
+        """SELECT gle.party FROM `tabGL Entry` gle WHERE %s
+           GROUP BY gle.party HAVING SUM(gle.debit - gle.credit) > %%(b)s"""
+        % " AND ".join(shart), qiymat)
+
+    natija = []
+    for (p,) in satrlar:
+        if p in bor:
+            continue
+        c = frappe.db.get_value(
+            "Customer", p, ["customer_name", "custom_karta_holat",
+                            "custom_hudud", "custom_masul"], as_dict=True) or {}
+        if filters.get("masul") and c.get("custom_masul") != filters.get("masul"):
+            continue
+        if filters.get("hudud") and c.get("custom_hudud") != filters.get("hudud"):
+            continue
+        natija.append(frappe._dict({
+            "mijoz": p, "nomi": c.get("customer_name"),
+            "holat": c.get("custom_karta_holat"), "hudud": c.get("custom_hudud"),
+            "masul": c.get("custom_masul"), "kelishuv_yoq": 1,
+            "qoldiq_turi": None, "qoladigan_foiz": 0, "qoldiq_limiti": 0,
+            "tolov_foiz": 0, "tolov_kuni": 0, "davr_turi": None,
+            "davr_boshi_kuni": 0, "ish_kuniga_surish": 0, "bonus_foiz": 0,
+            "tolov_kunlari": [],
+        }))
+    return natija
 
 
 def kelishuvni_qolla(karta, sana):
@@ -219,6 +264,8 @@ def kelishuvni_qolla(karta, sana):
     from pokiza.pokiza_for_business.doctype.mijoz_tolov_kelishuvi\
         .mijoz_tolov_kelishuvi import amaldagi
 
+    if karta.get("kelishuv_yoq"):
+        return karta
     k = amaldagi(karta.mijoz, sana)
     if not k:
         return karta
@@ -238,30 +285,26 @@ def kelishuvni_qolla(karta, sana):
     return yangi
 
 
-def _bonus_vouchers(mijozlar, f, t):
-    """Davr ichidagi avto bonus Journal Entry'lari: {mijoz: summa} va
-    ularning voucher_no to'plami (tushumdan chiqarib tashlash uchun)."""
+def _bonus_summa(mijozlar, f, t):
+    """{mijoz: davr ichidagi avto bonus summasi}.
+
+    Formulada bonus KARTADAGI foizdan qayta hisoblanmaydi — GL'dagi
+    haqiqiy yozuvdan olinadi: foiz keyin o'zgarsa ham o'tgan davr raqami
+    buzilmaydi.
+    """
     if not mijozlar:
-        return {}, set()
-    satrlar = frappe.db.sql(
-        """
-        SELECT gle.party, gle.voucher_no, SUM(gle.credit - gle.debit) AS summa
-        FROM `tabGL Entry` gle
-        INNER JOIN `tabJournal Entry` je ON je.name = gle.voucher_no
-        WHERE gle.is_cancelled = 0 AND gle.party_type = 'Customer'
-          AND gle.voucher_type = 'Journal Entry'
-          AND gle.party IN %(m)s AND gle.posting_date BETWEEN %(f)s AND %(t)s
-          AND je.user_remark LIKE %(r)s
-        GROUP BY gle.party, gle.voucher_no
-        """,
-        {"m": tuple(mijozlar), "f": f, "t": t, "r": _BONUS_REMARK + "%"},
-        as_dict=1,
-    )
-    bonus, vouncherlar = defaultdict(float), set()
-    for r in satrlar:
-        bonus[r.party] += flt(r.summa)
-        vouncherlar.add(r.voucher_no)
-    return dict(bonus), vouncherlar
+        return {}
+    return {c: flt(v) for c, v in frappe.db.sql(
+        """SELECT gle.party, SUM(gle.credit - gle.debit)
+           FROM `tabGL Entry` gle
+           INNER JOIN `tabJournal Entry` je ON je.name = gle.voucher_no
+           WHERE gle.is_cancelled = 0 AND gle.party_type = 'Customer'
+             AND gle.voucher_type = 'Journal Entry'
+             AND je.user_remark LIKE %(r)s
+             AND gle.party IN %(m)s
+             AND gle.posting_date BETWEEN %(f)s AND %(t)s
+           GROUP BY gle.party""",
+        {"m": tuple(mijozlar), "f": f, "t": t, "r": _BONUS_REMARK + "%"})}
 
 
 def _savdo(mijozlar, f, t):
@@ -276,27 +319,37 @@ def _savdo(mijozlar, f, t):
         {"m": tuple(mijozlar), "f": f, "t": t})}
 
 
-def _tushum(mijozlar, f, t, bonus_vouncherlar):
+def _tushum(mijozlar, f, t):
     """{mijoz: [(sana, summa)]} — HAQIQIY pul tushumi.
 
     Sales Invoice (savdo nachisleniyasi) va avto bonus JE'lari chiqarib
     tashlanadi: taqvimning butun ma'nosi «qancha PUL keladi» bo'lgani
     uchun bonus bu yerda tushum emas.
+
+    BONUS FILTRI SO'ROVNING O'ZIDA (2026-12-13 tuzatishi). Oldin u
+    tashqaridan `bonus_vouncherlar` to'plami bilan berilardi, lekin u
+    to'plam faqat HISOB DAVRI oynasidan yig'ilardi — tushum esa doim
+    bugungacha olinadi. Natijada davrdan KEYINGI bonus yozuvlari
+    (noyabr, dekabr) filtrdan o'tib, pul tushumi bo'lib sanalardi va
+    «Yana berishi kerak» shunga kamayib ketardi. Endi filtr oynaga
+    bog'liq emas — qaysi sanada bo'lmasin bonus pul emas.
     """
     if not mijozlar:
         return {}
     natija = defaultdict(list)
-    for c, d, no, v in frappe.db.sql(
-        """SELECT party, posting_date, voucher_no, SUM(credit - debit)
-           FROM `tabGL Entry`
-           WHERE is_cancelled = 0 AND party_type = 'Customer'
-             AND voucher_type != 'Sales Invoice'
-             AND party IN %(m)s AND posting_date BETWEEN %(f)s AND %(t)s
-           GROUP BY party, posting_date, voucher_no""",
-        {"m": tuple(mijozlar), "f": f, "t": t},
+    for c, d, v in frappe.db.sql(
+        """SELECT gle.party, gle.posting_date, SUM(gle.credit - gle.debit)
+           FROM `tabGL Entry` gle
+           LEFT JOIN `tabJournal Entry` je ON je.name = gle.voucher_no
+                 AND gle.voucher_type = 'Journal Entry'
+           WHERE gle.is_cancelled = 0 AND gle.party_type = 'Customer'
+             AND gle.voucher_type != 'Sales Invoice'
+             AND IFNULL(je.user_remark, '') NOT LIKE %(bonus)s
+             AND gle.party IN %(m)s
+             AND gle.posting_date BETWEEN %(f)s AND %(t)s
+           GROUP BY gle.party, gle.posting_date""",
+        {"m": tuple(mijozlar), "f": f, "t": t, "bonus": _BONUS_REMARK + "%"},
     ):
-        if no in bonus_vouncherlar:
-            continue
         natija[c].append((getdate(d), flt(v)))
     for c in natija:
         natija[c].sort()
@@ -401,13 +454,11 @@ def hisobla(filters):
     guruh = defaultdict(list)
     for m, (f, t) in oraliqlar.items():
         guruh[(f, t)].append(m)
-    bonus_map, bonus_vouncherlar, savdo_map = {}, set(), {}
+    bonus_map, savdo_map = {}, {}
     for (f, t), m_royxat in guruh.items():
-        b, v = _bonus_vouchers(m_royxat, f, t)
-        bonus_map.update(b)
-        bonus_vouncherlar |= v
+        bonus_map.update(_bonus_summa(m_royxat, f, t))
         savdo_map.update(_savdo(m_royxat, f, t))
-    tushum_map = _tushum(mijozlar, eng_erta, t_chegara, bonus_vouncherlar)
+    tushum_map = _tushum(mijozlar, eng_erta, t_chegara)
 
     qatorlar = []
     for k in karta_royxati:
@@ -417,7 +468,10 @@ def hisobla(filters):
         bonus = _p(bonus_map.get(k.mijoz) or 0)
         yigilgan = _p(q0 + savdo - bonus)
 
-        if (k.qoldiq_turi or "Foiz") == "Limit":
+        if k.get("kelishuv_yoq"):
+            # kelishuv yo'q -> ruxsat etilgan qoldiq ham yo'q
+            qolishi_mumkin = 0.0
+        elif (k.qoldiq_turi or "Foiz") == "Limit":
             qolishi_mumkin = _p(min(flt(k.qoldiq_limiti), max(yigilgan, 0)))
         else:
             # kartada «qoladigan» bo'sh bo'lsa eski maydondan: 100 − yopiladigan
@@ -435,7 +489,9 @@ def hisobla(filters):
 
         # ---- reja sanalari va ularga tushum taqsimoti (FIFO) ----
         reja = []
-        for sana, ulush in muddatlar(k, t):
+        # kelishuvsiz mijozda kelishilgan sana yo'q — sana o'ylab
+        # topilmaydi, hammasi «Sanasiz qism» da ko'rinadi
+        for sana, ulush in ([] if k.get("kelishuv_yoq") else muddatlar(k, t)):
             reja.append({"sana": sana, "reja": _p(yopish_rejasi * flt(ulush) / 100.0),
                          "ulush": flt(ulush)})
         havza = bergan
@@ -473,7 +529,7 @@ def hisobla(filters):
             "hudud": k.hudud, "masul": k.masul,
             "davr_boshi": f, "davr_oxiri": t,
             "boshlangich_qarz": q0, "davr_savdosi": savdo, "bonus": bonus,
-            "qoldiq_turi": k.qoldiq_turi or "Foiz",
+            "qoldiq_turi": "—" if k.get("kelishuv_yoq") else (k.qoldiq_turi or "Foiz"),
             "qolishi_mumkin": qolishi_mumkin,
             "yopish_rejasi": yopish_rejasi,
             "bergan": bergan, "yana": yana,
@@ -569,9 +625,7 @@ def rejani_yangila(doc):
     """Bitta rejaning FAKT qismini GL'dan qayta o'qiydi.
     Reja summalari va kelishilgan sanalarga tegilmaydi — ular kelishuv."""
     bugun = getdate(nowdate())
-    _b, bonus_vouncherlar = _bonus_vouchers(
-        [doc.mijoz], doc.davr_boshi, doc.davr_oxiri)
-    tushumlar = _tushum([doc.mijoz], doc.davr_boshi, bugun, bonus_vouncherlar)
+    tushumlar = _tushum([doc.mijoz], doc.davr_boshi, bugun)
     havza = sum(v for _d, v in (tushumlar.get(doc.mijoz) or []) if v > 0)
     doc.tushgan_jami = _p(havza)
 
@@ -622,6 +676,8 @@ def vada_reytingi(mijoz, oy_soni=6):
 
 def _nazorat(k, q0, savdo, reja, yana, joylashgan, sanasiz):
     """Excel «Nazorat» ustunining ekvivalenti — ma'lumot nuqsoni belgisi."""
+    if k.get("kelishuv_yoq"):
+        return "Kelishuv yo'q"
     if (k.qoldiq_turi or "") == "Limit" and flt(k.qoldiq_limiti) <= 0:
         return "Limit kiritilmagan"
     if not reja:

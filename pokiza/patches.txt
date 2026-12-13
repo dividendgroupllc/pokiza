@@ -52,3 +52,4 @@ pokiza.patches.v0_0.sotuv_qoldiq_ustuni
 pokiza.patches.v0_0.add_tolov_taqvimi_fields
 pokiza.patches.v0_0.add_sotuv_taqiq_fields
 pokiza.patches.v0_0.add_kelishuv_tarixi
+pokiza.patches.v0_0.kelishuv_shart_matni

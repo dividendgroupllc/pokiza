@@ -51,6 +51,15 @@ frappe.query_reports["Tolov Taqvimi"] = {
 			fieldtype: "Data",
 		},
 		{
+			// Kelishuvi yo'q, lekin GL'da qarzi bor mijozlar ham chiqsin —
+			// ularsiz hisobotning jami qarzi bosh kitob bilan tenglashmaydi.
+			// Kelishilgan sanasi bo'lmagani uchun «Sanasiz qism» da turadi.
+			fieldname: "barcha_qarzdorlar",
+			label: __("Kelishuvsiz qarzdorlar ham"),
+			fieldtype: "Check",
+			default: 0,
+		},
+		{
 			fieldname: "faqat_qarzdor",
 			label: __("Faqat yana berishi kerak bo'lganlar"),
 			fieldtype: "Check",

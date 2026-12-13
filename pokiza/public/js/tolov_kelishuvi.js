@@ -11,6 +11,34 @@ frappe.ui.form.on("Customer", {
 	refresh(frm) {
 		if (frm.is_new()) return;
 		frm.trigger("tolov_kelishuvlari_korsat");
+		frm.trigger("kelishuv_manbasini_korsat");
+	},
+
+	// Nazorat maydonlari read-only va kelishuvdan to'ladi. Foydalanuvchi
+	// ularni tahrirlamoqchi bo'lib vaqt yo'qotmasin — qayerda
+	// o'zgartirilishi to'g'ridan-to'g'ri aytiladi va havola beriladi.
+	kelishuv_manbasini_korsat(frm) {
+		frappe.db
+			.get_list("Mijoz Tolov Kelishuvi", {
+				filters: { mijoz: frm.doc.name, holat: ["!=", "Bekor"] },
+				fields: ["name", "amal_boshlanishi"],
+				order_by: "amal_boshlanishi desc",
+				limit: 1,
+			})
+			.then((r) => {
+				if (!r.length) return;
+				const havola = `<a href="/app/mijoz-tolov-kelishuvi/${encodeURIComponent(r[0].name)}">${__("amaldagi kelishuv")}</a>`;
+				["custom_qoldiq_turi", "custom_qoladigan_foiz", "custom_limit_summa",
+				 "custom_tolov_foiz", "custom_tolov_kuni", "custom_tolov_sharti",
+				 "custom_davr_turi", "custom_kredit_blok",
+				].forEach((f) => {
+					const maydon = frm.get_field(f);
+					if (maydon) {
+						maydon.set_new_description(
+							__("Avto: {0} dan", [havola]));
+					}
+				});
+			});
 	},
 
 	tolov_kelishuvlari_korsat(frm) {
@@ -52,7 +80,7 @@ function _jadval(frm, rows) {
 
 	if (!rows.length) {
 		return `<div class="text-muted" style="padding:8px 0">
-			${__("Kelishuv yozuvi yo'q — yuqoridagi maydonlar bevosita ishlatiladi.")}
+			${__("Kelishuv yozuvi yo'q — pastdagi maydonlar bevosita ishlatiladi.")}
 			<br><br>${tugma}</div>`;
 	}
 
@@ -84,6 +112,7 @@ function _jadval(frm, rows) {
 			<tbody>${satrlar}</tbody>
 		</table>
 		<div class="text-muted small" style="margin-top:6px">
-			${__("Har davr O'SHA DAVR yopilgan kunda amalda bo'lgan kelishuv bilan hisoblanadi — o'tgan oylar o'zgarmaydi.")}
+			${__("Shartlar SHU YERDAN boshqariladi — pastdagi maydonlar amaldagi kelishuvning nusxasi va tahrirlanmaydi.")}
+			<br>${__("Har davr O'SHA DAVR yopilgan kunda amalda bo'lgan kelishuv bilan hisoblanadi — o'tgan oylar o'zgarmaydi.")}
 		</div>`;
 }
