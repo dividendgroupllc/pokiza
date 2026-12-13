@@ -278,6 +278,7 @@ def kelishuvni_qolla(karta, sana):
         "davr_turi": k["davr_turi"],
         "davr_boshi_kuni": k["davr_boshi_kuni"],
         "ish_kuniga_surish": k["ish_kuniga_surish"],
+        "tolov_kuni": k["tolov_kuni"],
         "tolov_kunlari": [frappe._dict(r) for r in k["tolov_kunlari"]],
     })
     if k["qoldiq_turi"] == "Foiz":

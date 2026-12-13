@@ -44,6 +44,12 @@ class MijozTolovKelishuvi(Document):
 		self._takror_tekshir()
 
 	def on_update(self):
+		# `amaldagi()` hujjatni keshdan o'qiydi; on_update paytida keshda
+		# hali SAQLASHDAN OLDINGI nusxa turadi va kartaga eski qiymat
+		# ko'chib ketadi (2026-12-13 da shunday bo'ldi: kelishuvda to'lov
+		# kuni 15 ga o'zgardi, kartada 7 qolib ketdi). Shuning uchun shu
+		# hujjatning keshi avval tozalanadi.
+		frappe.clear_document_cache(self.doctype, self.name)
 		zanjirni_qayta_qur(self.mijoz)
 
 	def after_delete(self):
@@ -69,6 +75,9 @@ class MijozTolovKelishuvi(Document):
 				               "(oy uzunligi turlicha bo'lgani uchun 29–31 emas)"))
 		else:
 			self.davr_boshi_kuni = 0
+
+		if not 0 <= int(self.tolov_kuni or 0) <= 28:
+			frappe.throw(_("To'lov kuni 0 dan 28 gacha bo'lishi kerak (0 = naqd)"))
 
 		if flt(self.bonus_foiz) < 0:
 			frappe.throw(_("Bonus foizi manfiy bo'lishi mumkin emas"))
@@ -192,6 +201,8 @@ def amaldagi(mijoz, sana=None):
 		"sotuv_taqiq": doc.sotuv_taqiq,
 		"taqiq_sabab": doc.taqiq_sabab,
 		"tolov_sharti": doc.tolov_sharti,
+		"tolov_kuni": int(doc.tolov_kuni or 0),
+		"oldingi_tovar_sharti": doc.oldingi_tovar_sharti,
 		"tolov_kunlari": [
 			{"kun": r.kun, "oy_siljishi": r.oy_siljishi, "ulush": flt(r.ulush)}
 			for r in (doc.tolov_kunlari or [])
@@ -220,6 +231,8 @@ def kartaga_kochir(mijoz):
 		"custom_ish_kuniga_surish": k["ish_kuniga_surish"],
 		"custom_kredit_blok": k["sotuv_taqiq"],
 		"custom_taqiq_sabab": k["taqiq_sabab"],
+		"custom_tolov_kuni": k["tolov_kuni"],
+		"custom_oldingi_tovar_sharti": k["oldingi_tovar_sharti"],
 	}
 	if k.get("tolov_sharti"):
 		qiymat["custom_tolov_sharti"] = k["tolov_sharti"]

@@ -20,6 +20,7 @@
   "davr_sec",
   "davr_turi",
   "davr_boshi_kuni",
+  "tolov_kuni",
   "davr_cb",
   "ish_kuniga_surish",
   "kunlar_sec",
@@ -27,6 +28,7 @@
   "nazorat_sec",
   "sotuv_taqiq",
   "taqiq_sabab",
+  "oldingi_tovar_sharti",
   "izoh_sec",
   "izoh",
   "mijoz_kod"
@@ -128,6 +130,12 @@
    "description": "20 bo'lsa davr 20-sanadan keyingi oyning 19-sanasigacha"
   },
   {
+   "fieldname": "tolov_kuni",
+   "fieldtype": "Int",
+   "label": "To'lov kuni (keyingi oyning sanasi)",
+   "description": "Masalan 10: davr tovari keyingi oyning 10-sanasigacha yopiladi. 0 = NAXT (davr oxirining o'zi). Pastdagi jadval to'ldirilsa, u ustun turadi"
+  },
+  {
    "fieldname": "davr_cb",
    "fieldtype": "Column Break"
   },
@@ -166,6 +174,12 @@
    "depends_on": "eval:doc.sotuv_taqiq"
   },
   {
+   "fieldname": "oldingi_tovar_sharti",
+   "fieldtype": "Check",
+   "label": "Keyingi tovardan oldin oldingisini yopadi",
+   "description": "Nazoratdagi mijoz: yangi tovar olishdan oldin oldingi tovar puli to'liq yopilishi kerak"
+  },
+  {
    "fieldname": "izoh_sec",
    "fieldtype": "Section Break"
   },
@@ -185,7 +199,7 @@
  ],
  "index_web_pages_for_search": 0,
  "links": [],
- "modified": "2026-12-13 10:00:00.000000",
+ "modified": "2026-12-13 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Pokiza for business",
  "name": "Mijoz Tolov Kelishuvi",
