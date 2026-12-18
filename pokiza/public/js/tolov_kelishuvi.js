@@ -27,15 +27,14 @@ frappe.ui.form.on("Customer", {
 			})
 			.then((r) => {
 				if (!r.length) return;
-				const havola = `<a href="/app/mijoz-tolov-kelishuvi/${encodeURIComponent(r[0].name)}">${__("amaldagi kelishuv")}</a>`;
+				const havola = `<a href="/app/mijoz-tolov-kelishuvi/${encodeURIComponent(r[0].name)}">${__("amaldagi kelishuvdan")}</a>`;
 				["custom_qoldiq_turi", "custom_qoladigan_foiz", "custom_limit_summa",
 				 "custom_tolov_foiz", "custom_tolov_kuni", "custom_tolov_sharti",
 				 "custom_davr_turi", "custom_kredit_blok",
 				].forEach((f) => {
 					const maydon = frm.get_field(f);
 					if (maydon) {
-						maydon.set_new_description(
-							__("Avto: {0} dan", [havola]));
+						maydon.set_new_description(__("Avto — {0}", [havola]));
 					}
 				});
 			});
