@@ -57,3 +57,5 @@ pokiza.patches.v0_0.tolov_intizomi_tab
 pokiza.patches.v0_0.add_ombor_prognoz_fields
 pokiza.patches.v0_0.add_ombor_prognoz_perm
 pokiza.patches.v0_0.add_ombor_prognoz_shortcut
+pokiza.patches.v0_0.add_mijoz_oylik_savdo
+pokiza.patches.v0_0.add_mijoz_oylik_savdo_ustun

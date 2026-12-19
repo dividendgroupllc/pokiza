@@ -4,6 +4,13 @@
 // Ombor buyurtma prognozi — svetofor: qizil qator darhol ko'zga tashlanadi,
 // «Yetadi (kun)» yetkazish muddatidan kam bo'lsa qizil (tovar kelguncha tugaydi).
 
+// Zakaz faqat xomashyo omboridan beriladi — tayyor mahsulot (Склад ГП) ishlab
+// chiqariladi, sotib olinmaydi. Shuning uchun standart ombor va zakaz qilinadigan
+// yagona ikki guruh shu yerda qotirilgan (Item Group daraxtida ular yonma-yon turadi,
+// qolgani sotuv mahsulotlari va asosiy vositalar).
+const XOMASHYO_OMBOR = "Склад сырьё - P";
+const ZAKAZ_GURUHLARI = ["Упаковка", "Сырё"];
+
 frappe.query_reports["Ombor Buyurtma Prognozi"] = {
 	filters: [
 		{
@@ -11,6 +18,7 @@ frappe.query_reports["Ombor Buyurtma Prognozi"] = {
 			label: __("Ombor"),
 			fieldtype: "Link",
 			options: "Warehouse",
+			default: XOMASHYO_OMBOR,
 			get_query: () => ({ filters: { is_group: 0, disabled: 0 } }),
 		},
 		{
@@ -18,6 +26,7 @@ frappe.query_reports["Ombor Buyurtma Prognozi"] = {
 			label: __("Guruh"),
 			fieldtype: "Link",
 			options: "Item Group",
+			get_query: () => ({ filters: { name: ["in", ZAKAZ_GURUHLARI] } }),
 		},
 		{
 			fieldname: "faqat_zakaz",

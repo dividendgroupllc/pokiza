@@ -243,6 +243,12 @@ doc_events = {
 			"pokiza.events.sales_invoice.on_submit",
 		],
 		"before_cancel": "pokiza.events.sales_invoice.before_cancel",
+		# Mijozlar ro'yxatidagi «Shu oy savdosi» ustuni. QORALAMA ham sanalgani uchun
+		# on_submit yetarli emas — on_update har saqlashda (qoralama ham) ishlaydi.
+		"on_update": "pokiza.events.oylik_savdo.sales_invoice",
+		"on_cancel": "pokiza.events.oylik_savdo.sales_invoice",
+		# o'chirishdan KEYIN: on_trash da schyot hali bazada, yana sanalib ketardi
+		"after_delete": "pokiza.events.oylik_savdo.sales_invoice",
 	},
 	# Zapas (omborga) ishlab chiqarish — MIJOZSIZ standart hujjat
 	# (Material Request, turi Manufacture); faqat shu turga ishlaydi
@@ -270,8 +276,10 @@ scheduler_events = {
 		"0 9 * * *": ["pokiza.nazorat.vazifa.kunlik_tekshir", "pokiza.nazorat.signallar.ish_signallari",
 		              "pokiza.nazorat.jadval.jim_mijozlar_signal"],
 		"5 9 * * 1": ["pokiza.nazorat.vazifa.haftalik_natija"],
-		# omborchi: nima tugayapti / nimani zakaz qilish kerak (ERP bildirishnomasi + email)
+		# omborchi: nima tugayapti / nimani zakaz qilish kerak (ERP bildirishnomasi)
 		"15 8 * * *": ["pokiza.ombor.bildirishnoma.kunlik_ogohlantirish"],
+		# mijozlar ro'yxatidagi «Shu oy savdosi» — oy almashganda nolga tushsin
+		"5 0 * * *": ["pokiza.events.oylik_savdo.hammasi"],
 	},
 }
 
