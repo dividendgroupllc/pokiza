@@ -270,6 +270,8 @@ scheduler_events = {
 		"0 9 * * *": ["pokiza.nazorat.vazifa.kunlik_tekshir", "pokiza.nazorat.signallar.ish_signallari",
 		              "pokiza.nazorat.jadval.jim_mijozlar_signal"],
 		"5 9 * * 1": ["pokiza.nazorat.vazifa.haftalik_natija"],
+		# omborchi: nima tugayapti / nimani zakaz qilish kerak (ERP bildirishnomasi + email)
+		"15 8 * * *": ["pokiza.ombor.bildirishnoma.kunlik_ogohlantirish"],
 	},
 }
 
